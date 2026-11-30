@@ -1,5 +1,6 @@
 #!/bin/bash
-# Esegue di fila le sezioni del piano docs/plans/pynference-plan.md con Claude
+# Esegue di fila le sezioni dei piani docs/plans/pynference-plan.md (S1–S28) e
+# docs/plans/pynference-spec-plan.md (S29–S39, speculative decoding) con Claude
 # CLI e il modello locale servito da Strata (profilo ~/.claude/strata.json).
 # Ogni sezione, e ogni ripresa, gira in un processo `claude -p` nuovo: il
 # contesto riparte sempre da zero.
@@ -39,7 +40,8 @@
 #     supera MAX_ATTEMPTS tentativi (le continuazioni e le finestre GPU non contano);
 #   - una finestra GPU non riesce (Strata non si ferma o non riparte, GPU usate
 #     da altri processi);
-#   - finisce una sezione con il tuo controllo ⛔ (S6, S17, S21, S26, S28; vedi 1.7);
+#   - finisce una sezione con il tuo controllo ⛔ (S6, S17, S21, S26, S28, S32, S34,
+#     S36, S39; vedi 1.7);
 #   - un controllo iniziale fallisce (branch, working tree, server, altra sessione).
 # Le sezioni già "Completata" vengono saltate.
 #
@@ -56,7 +58,11 @@
 set -u
 
 BRANCH=engine
-PLAN=docs/plans/pynference-plan.md
+# Il piano di una sezione: S1–S28 il primo, da S29 quello dello speculative decoding.
+plan_of() {
+  if [ "$1" -le 28 ]; then echo docs/plans/pynference-plan.md
+  else echo docs/plans/pynference-spec-plan.md; fi
+}
 REPORTS=docs/plans/pynference/reports
 TOOLS=docs/plans/pynference/tools
 JOBS=docs/plans/pynference/jobs
@@ -77,8 +83,8 @@ TUNNEL_TARGET=""   # host:porta di Strata, visto dal PC
 TUNNEL_URL=""      # indirizzo di Strata per Claude CLI, attraverso il tunnel
 TUNNEL_PID=""
 CLAUDE_SETTINGS=$SETTINGS   # il profilo che riceve Claude CLI
-CHECKPOINTS=" 6 17 21 26 28 "
-LAST_SECTION=28
+CHECKPOINTS=" 6 17 21 26 28 32 34 36 39 "
+LAST_SECTION=39
 
 ALLOW=(
   "Read" "Edit" "Write"
@@ -308,11 +314,11 @@ EOF
 
 run_prompt() {
   cat <<EOF
-Esegui la sezione S$1 del piano $PLAN.
+Esegui la sezione S$1 del piano $(plan_of "$1").
 Leggi prima la Parte 2 del piano e seguila alla lettera; poi leggi la scheda
 S$1 nella Parte 4 e, della Parte 3, solo ciò che la scheda indica. Il piano è
 lungo: trova le righe di ogni parte con
-grep -n '^# Parte\|^## \|^### S' $PLAN
+grep -n '^# Parte\|^## \|^### S' $(plan_of "$1")
 e leggi solo quegli intervalli.
 Lavora solo sul branch $BRANCH e modifica solo i file che la scheda permette.
 Dopo ogni passo aggiorna $REPORTS/S$1.md e fai commit.
@@ -325,11 +331,11 @@ EOF
 
 resume_prompt() {
   cat <<EOF
-Riprendi la sezione S$1 del piano $PLAN.
+Riprendi la sezione S$1 del piano $(plan_of "$1").
 Leggi la Parte 2 del piano (in particolare 2.4, job GPU, e 2.8, ripresa), la
 scheda S$1 e il report $REPORTS/S$1.md; poi continua dal primo passo non
 completato. Il piano è lungo: trova le righe di ogni parte con
-grep -n '^# Parte\|^## \|^### S' $PLAN
+grep -n '^# Parte\|^## \|^### S' $(plan_of "$1")
 e leggi solo gli intervalli che servono.
 Se il report dice "In attesa GPU (job NOME)" e $JOBS/NOME.exit esiste, il job
 è stato eseguito: leggi exit code e log (con grep e tail, non per intero),
@@ -359,7 +365,7 @@ EOF
 # La scheda S$1 chiede una sessione per passo?
 per_step() {
   awk -v h="### S$1 — " 'index($0, h) == 1 { on = 1; next } on && /^### S/ { exit }
-    on && /\*\*Una sessione per passo\.\*\*/ { found = 1 } END { exit !found }' "$PLAN"
+    on && /\*\*Una sessione per passo\.\*\*/ { found = 1 } END { exit !found }' "$(plan_of "$1")"
 }
 
 # Impronta del working tree: cambia se l'agente ha modificato file.
@@ -455,7 +461,7 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null)" || stop "non sono in un reposi
 
 if [ "${1:-}" = --status ]; then
   for n in $(seq 1 "$LAST_SECTION"); do
-    title=$(sed -n "s/^### S$n — //p" "$PLAN" 2>/dev/null | head -n 1)
+    title=$(sed -n "s/^### S$n — //p" "$(plan_of "$n")" 2>/dev/null | head -n 1)
     printf 'S%-3s %-34s %s\n' "$n" "$(status_of "$n" | cut -c1-34)" "$title"
   done
   exit 0
@@ -479,7 +485,9 @@ for v in $(env | sed -n -E 's/^((ANTHROPIC_|CLAUDE_CODE_|CLAUDE_AGENT_SDK_)[A-Za
   unset "$v"
 done
 
-[ -f "$PLAN" ] || stop "manca $PLAN"
+for n in "${start:-1}" "${end:-$LAST_SECTION}"; do
+  [ -f "$(plan_of "$n")" ] || stop "manca $(plan_of "$n")"
+done
 [ -f "$SETTINGS" ] || stop "manca il profilo $SETTINGS (imposta PYI_SETTINGS)"
 command -v claude >/dev/null || stop "claude non è nel PATH"
 [ "$(git rev-parse --abbrev-ref HEAD)" = "$BRANCH" ] || stop "il branch attivo non è $BRANCH"
