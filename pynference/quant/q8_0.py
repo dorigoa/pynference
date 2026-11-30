@@ -7,6 +7,9 @@ matrix `d` [N, K/32], which Triton loads with simple 2D tiles.
 QLinear(x) with x [M, K] float32 returns [M, N] float32:
   M == 1  Triton GEMV that reads the int8 weights directly (decode path);
   M > 1   dequantize to a bf16 scratch buffer + oneDNN matmul (prefill path).
+
+QLinear.gemm(x) is the path for a few rows (T = 2..8, the speculative verify of
+plan S29/S31): one Triton kernel reads every weight byte once and keeps M sums.
 """
 from __future__ import annotations
 
@@ -65,6 +68,80 @@ def _q8_dequant(W, S, O, N, K, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr):
     tl.store(O + rn64[:, None] * K + rk[None, :], (w * s).to(tl.bfloat16), mask=m2)
 
 
+_GEMM_MAX_M = 8
+
+
+def _gemm_config(m: int, n: int, k: int) -> tuple[int, int, int]:
+    """(BLOCK_N, BLOCK_K, num_warps) for `_q8_gemm`, fixed per M (no autotune).
+
+    The two ranks must run the same kernel, and the only cost is reading N*K
+    weight bytes, so the block shapes come from the weight, not from timings.
+    """
+    if k >= 8192:
+        return 8, 256, 8
+    return 8, 512, 8
+
+
+@triton.jit
+def _q8_gemm(W, S, X, Y, N, K, M: tl.constexpr,
+             BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr):
+    """Y[m, n] = sum_k X[m, k] * W[n, k] * scale(n, k) for M rows, one pass over W.
+
+    M is a constexpr: the compiler keeps exactly M accumulators and drops the
+    rest. Each program owns BLOCK_N rows of W and walks K in BLOCK_K chunks.
+    """
+    pid = tl.program_id(0)
+    rn = pid * BLOCK_N + tl.arange(0, BLOCK_N)
+    nm = rn < N
+    rn64 = rn.to(tl.int64)
+    nb = K // 32
+    a0 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    a1 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    a2 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    a3 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    a4 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    a5 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    a6 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    a7 = tl.zeros((BLOCK_N,), dtype=tl.float32)
+    for k0 in range(0, K, BLOCK_K):
+        rk = k0 + tl.arange(0, BLOCK_K)
+        km = rk < K
+        m2 = nm[:, None] & km[None, :]
+        w = tl.load(W + rn64[:, None] * K + rk[None, :], mask=m2, other=0).to(tl.float32)
+        s = tl.load(S + rn64[:, None] * nb + (rk // 32)[None, :], mask=m2, other=0.0).to(tl.float32)
+        ws = w * s
+        a0 += tl.sum(ws * tl.load(X + rk, mask=km, other=0.0)[None, :], axis=1)
+        if M > 1:
+            a1 += tl.sum(ws * tl.load(X + K + rk, mask=km, other=0.0)[None, :], axis=1)
+        if M > 2:
+            a2 += tl.sum(ws * tl.load(X + 2 * K + rk, mask=km, other=0.0)[None, :], axis=1)
+        if M > 3:
+            a3 += tl.sum(ws * tl.load(X + 3 * K + rk, mask=km, other=0.0)[None, :], axis=1)
+        if M > 4:
+            a4 += tl.sum(ws * tl.load(X + 4 * K + rk, mask=km, other=0.0)[None, :], axis=1)
+        if M > 5:
+            a5 += tl.sum(ws * tl.load(X + 5 * K + rk, mask=km, other=0.0)[None, :], axis=1)
+        if M > 6:
+            a6 += tl.sum(ws * tl.load(X + 6 * K + rk, mask=km, other=0.0)[None, :], axis=1)
+        if M > 7:
+            a7 += tl.sum(ws * tl.load(X + 7 * K + rk, mask=km, other=0.0)[None, :], axis=1)
+    tl.store(Y + rn64, a0, mask=nm)
+    if M > 1:
+        tl.store(Y + N + rn64, a1, mask=nm)
+    if M > 2:
+        tl.store(Y + 2 * N + rn64, a2, mask=nm)
+    if M > 3:
+        tl.store(Y + 3 * N + rn64, a3, mask=nm)
+    if M > 4:
+        tl.store(Y + 4 * N + rn64, a4, mask=nm)
+    if M > 5:
+        tl.store(Y + 5 * N + rn64, a5, mask=nm)
+    if M > 6:
+        tl.store(Y + 6 * N + rn64, a6, mask=nm)
+    if M > 7:
+        tl.store(Y + 7 * N + rn64, a7, mask=nm)
+
+
 class QLinear:
     """y = x @ W^T for a Q8_0 weight W [N, K] held as int8 + fp16 block scales.
 
@@ -102,6 +179,23 @@ class QLinear:
             return y
         w = self.dequant(_Scratch.get(self.N * self.K, self.qs.device).view(self.N, self.K))
         return F.linear(x.to(torch.bfloat16), w).float()
+
+    def gemm(self, x: torch.Tensor, cfg: tuple[int, int, int] | None = None) -> torch.Tensor:
+        """y = x @ W^T for 1 <= M <= 8 rows of fp32 x [M, K], reading W once.
+
+        `__call__` is left untouched: this is the extra path a speculative
+        verify needs (T rows for the price of one weight read). `cfg` overrides
+        (BLOCK_N, BLOCK_K, num_warps) for measurements only.
+        """
+        m = x.shape[0]
+        assert 1 <= m <= _GEMM_MAX_M, f"gemm supports 1..{_GEMM_MAX_M} rows, got {m}"
+        assert x.shape[1] == self.K and x.dtype == torch.float32, (tuple(x.shape), self.K, x.dtype)
+        x = x.contiguous()
+        y = torch.empty(m, self.N, dtype=torch.float32, device=x.device)
+        bn, bk, nw = cfg or _gemm_config(m, self.N, self.K)
+        _q8_gemm[(triton.cdiv(self.N, bn),)](self.qs, self.d, x, y, self.N, self.K,
+                                             M=m, BLOCK_N=bn, BLOCK_K=bk, num_warps=nw)
+        return y
 
     def rows_dequant(self, idx: torch.Tensor) -> torch.Tensor:
         """Dequantized rows idx (embedding lookup), float32 [len(idx), K]."""
