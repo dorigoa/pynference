@@ -148,6 +148,38 @@ def test_gpt_oss_has_no_mtp_head():
     assert "MXFP4" in f["tensor_types"]
 
 
+# ---------- spec_prompts.json (S29 step 2, used by S29 step 5 and by C15) ----------
+
+PROMPTS = json.loads((GOLDEN / "spec_prompts.json").read_text(encoding="utf-8"))
+NAMES = ["code-write", "code-edit", "summarize", "chat-it", "chat-en", "json-extract"]
+
+
+def body(p):
+    return p["text"] if "text" in p else " ".join(m["content"] for m in p["messages"])
+
+
+def test_spec_prompts_shape():
+    assert [p["name"] for p in PROMPTS] == NAMES
+    for p in PROMPTS:                       # the format of prompts.json
+        assert set(p) in ({"name", "text"}, {"name", "messages"})
+        assert body(p).strip()
+        assert chr(0x3C) not in json.dumps(p, ensure_ascii=False)   # no raw chat markers
+    chat = [p for p in PROMPTS if "messages" in p]
+    assert [p["name"] for p in chat] == ["chat-it", "chat-en"]
+    assert all(len(p["messages"]) == 1 and p["messages"][0]["role"] == "user" for p in chat)
+
+
+def test_spec_prompts_cover_the_six_tasks():
+    by = {p["name"]: body(p) for p in PROMPTS}
+    assert "parse_duration" in by["code-write"] and "doctest" in by["code-write"]
+    code = by["code-edit"].split("```python")[1]
+    assert len([ln for ln in code.splitlines() if ln.strip()]) >= 30   # a ~40-line function
+    assert "```" in by["code-edit"]
+    assert len(by["summarize"].split()) >= 250                          # the ~300-word text
+    assert any(ord(c) >= 0xE0 for c in by["chat-it"])                   # Italian
+    assert "JSON" in by["json-extract"] and by["json-extract"].count("\n") > 5
+
+
 # ---------- facts.json vs the GGUF files (skipped when the file is absent) ----------
 
 @pytest.fixture
