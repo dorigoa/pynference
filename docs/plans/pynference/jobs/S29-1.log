@@ -1,0 +1,93 @@
+== start 23:49:55
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_reads_weights_once[5376-10752] - ...
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_reads_weights_once[21504-5376] - ...
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_reads_weights_once[131072-5376]
+9 failed, 48 passed in 14.50s
+== q8_gemm tests exit 1 (23:50:10)
+== gemm bench exit 0 (23:50:19)
+gemm bandwidth, device xpu:0, weights N x K (Q8_0):
+gemv    8192x 5376 M=1    :     80.1 us   584.1 GB/s
+gemm    8192x 5376 M=1    :     80.3 us   582.4 GB/s  x1.00 vs gemv
+gemm    8192x 5376 M=2    :     91.8 us   509.5 GB/s  x1.15 vs gemv
+gemm    8192x 5376 M=4    :    192.8 us   242.7 GB/s  x2.41 vs gemv
+gemm    8192x 5376 M=8    :    358.3 us   130.6 GB/s  x4.47 vs gemv
+gemv    5376x10752 M=1    :    110.0 us   558.1 GB/s
+gemm    5376x10752 M=1    :    107.9 us   569.4 GB/s  x0.98 vs gemv
+gemm    5376x10752 M=2    :    118.3 us   519.4 GB/s  x1.07 vs gemv
+gemm    5376x10752 M=4    :    194.6 us   315.5 GB/s  x1.77 vs gemv
+gemm    5376x10752 M=8    :    350.3 us   175.3 GB/s  x3.18 vs gemv
+gemv   21504x 5376 M=1    :    211.4 us   581.1 GB/s
+gemm   21504x 5376 M=1    :    210.6 us   583.2 GB/s  x1.00 vs gemv
+gemm   21504x 5376 M=2    :    238.7 us   514.6 GB/s  x1.13 vs gemv
+gemm   21504x 5376 M=4    :    421.3 us   291.6 GB/s  x1.99 vs gemv
+gemm   21504x 5376 M=8    :    814.2 us   150.9 GB/s  x3.85 vs gemv
+gemv  131072x 5376 M=1    :   1254.7 us   596.7 GB/s
+gemm  131072x 5376 M=1    :   1258.7 us   594.8 GB/s  x1.00 vs gemv
+gemm  131072x 5376 M=2    :   1391.8 us   537.9 GB/s  x1.11 vs gemv
+gemm  131072x 5376 M=4    :   2518.4 us   297.3 GB/s  x2.01 vs gemv
+gemm  131072x 5376 M=8    :   4810.6 us   155.6 GB/s  x3.83 vs gemv
+== cost gemma-4-31B-it-Q8_0 exit 1 (23:50:34)
+[rank0]:     ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[rank0]: TypeError: measure() takes 6 positional arguments but 7 were given
+[rank1]: Traceback (most recent call last):
+[rank1]:   File "/home/alvise/pynference/bench/spec_cost.py", line 212, in <module>
+[rank1]:     main()
+[rank1]:     ~~~~^^
+[rank1]:   File "/home/alvise/pynference/bench/spec_cost.py", line 207, in main
+[rank1]:     measure(model, tok, dev, ids, args.steps, args.t, tag)
+[rank1]:     ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[rank1]: TypeError: measure() takes 6 positional arguments but 7 were given
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+[1]:
+[0]:
+== cost Qwen3.8-27B-Q8_0 exit 1 (23:51:19)
+[rank1]:     ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[rank1]: TypeError: measure() takes 6 positional arguments but 7 were given
+[rank0]: Traceback (most recent call last):
+[rank0]:   File "/home/alvise/pynference/bench/spec_cost.py", line 212, in <module>
+[rank0]:     main()
+[rank0]:     ~~~~^^
+[rank0]:   File "/home/alvise/pynference/bench/spec_cost.py", line 207, in main
+[rank0]:     measure(model, tok, dev, ids, args.steps, args.t, tag)
+[rank0]:     ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[rank0]: TypeError: measure() takes 6 positional arguments but 7 were given
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+[1]:
+[0]:
+== cost Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004 exit 1 (23:52:29)
+[rank1]:     ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[rank1]: TypeError: measure() takes 6 positional arguments but 7 were given
+[rank0]: Traceback (most recent call last):
+[rank0]:   File "/home/alvise/pynference/bench/spec_cost.py", line 212, in <module>
+[rank0]:     main()
+[rank0]:     ~~~~^^
+[rank0]:   File "/home/alvise/pynference/bench/spec_cost.py", line 207, in main
+[rank0]:     measure(model, tok, dev, ids, args.steps, args.t, tag)
+[rank0]:     ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[rank0]: TypeError: measure() takes 6 positional arguments but 7 were given
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+[1]:
+[0]:
+== cost gpt-oss-120b-MXFP4 exit 1 (23:53:16)
+[rank0]:     ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[rank0]: TypeError: measure() takes 6 positional arguments but 7 were given
+[rank1]: Traceback (most recent call last):
+[rank1]:   File "/home/alvise/pynference/bench/spec_cost.py", line 212, in <module>
+[rank1]:     main()
+[rank1]:     ~~~~^^
+[rank1]:   File "/home/alvise/pynference/bench/spec_cost.py", line 207, in main
+[rank1]:     measure(model, tok, dev, ids, args.steps, args.t, tag)
+[rank1]:     ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[rank1]: TypeError: measure() takes 6 positional arguments but 7 were given
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+[1]:
+[0]:
+== end 23:53:16
