@@ -3,8 +3,10 @@
 Modes:
 
   python bench/spec_cost.py --gemm
-      Bandwidth of QLinear.gemm for M = 1, 2, 4, 8 rows against the autotuned
-      `_q8_gemv` path of `QLinear.__call__`, on the Gemma-4-31B weight shapes.
+      Bandwidth of QLinear.gemm for M = 1, 2, 4, 8 rows on the Gemma-4-31B
+      weight shapes, against the autotuned `_q8_gemv` path of `QLinear.__call__`
+      (decode) and against `__call__` with M > 1 (dequant + matmul), for a few
+      (BLOCK_N, BLOCK_K, num_warps) x scale-path combinations (the S29 sweep).
       Single process, device 0, no TP.
 
   torchrun --nproc_per_node=2 bench/spec_cost.py -m MODEL.gguf [--ctx 512] [--t 2 4 8]
@@ -43,6 +45,11 @@ PROMPTS = json.loads(open(os.path.join(ROOT, "tests", "golden",
 
 GEMM_SHAPES = [(8192, 5376), (5376, 10752), (21504, 5376), (131072, 5376)]
 GEMM_MS = [1, 2, 4, 8]
+# (BLOCK_N, BLOCK_K, num_warps) candidates for the S29 sweep: a few orders of
+# magnitude in tile size, so the winner is not an accident of one guess. Each is
+# tried with both scale paths (see `_q8_gemm`).
+GEMM_CFGS = [(4, 512, 4), (8, 256, 4), (8, 256, 8), (8, 512, 8), (16, 256, 8), (16, 512, 8)]
+GEMM_SWEEP_MS = [4, 8]
 
 
 def _timeit(fn, it: int, dev, warm: int = 3) -> float:
@@ -57,13 +64,19 @@ def _timeit(fn, it: int, dev, warm: int = 3) -> float:
     return (time.perf_counter() - t) / it
 
 
-def bench_gemm():
-    """GEMM-vs-GEMV bandwidth on dense Q8_0 weights of the Gemma shapes."""
+def bench_gemm(it: int = 30):
+    """GEMM-vs-GEMV bandwidth on dense Q8_0 weights of the Gemma shapes.
+
+    One line per measured thing (`gemm.log` keeps the whole sweep), then a
+    compact BEST/default summary. `call` is the incumbent the verify path would
+    use instead: `__call__` with M > 1 (dequantize to bf16 + oneDNN matmul).
+    """
     from pynference.quant.q8_0 import QLinear
 
     dev = torch.device("xpu", 0)
     torch.manual_seed(0)
-    print(f"gemm bandwidth, device {dev}, weights N x K (Q8_0):", flush=True)
+    print(f"gemm sweep, device {dev}, weights N x K (Q8_0):", flush=True)
+    best: dict = {}
     for n, k in GEMM_SHAPES:
         w = torch.randn(n, k, device=dev) * 0.02
         d = (w.view(n, k // 32, 32).abs().amax(-1) / 127).clamp(min=1e-8).half()
@@ -71,18 +84,38 @@ def bench_gemm():
             .clamp(-127, 127).to(torch.int8).view(n, k)
         del w
         lin = QLinear(qs, d)
+        nb = lin.nbytes
         x1 = torch.randn(1, k, device=dev)
         dt1 = _timeit(lambda: lin(x1), 50, dev)          # autotuned _q8_gemv
-        gb1 = lin.nbytes / dt1 / 1e9
-        print(f"gemv  {n:6d}x{k:5d} M=1    : {dt1 * 1e6:8.1f} us  {gb1:6.1f} GB/s", flush=True)
+        print(f"gemv  {n:6d}x{k:5d} M={1}  autotuned gemv : {dt1 * 1e6:8.1f} us"
+              f"  {nb / dt1 / 1e9:6.1f} GB/s", flush=True)
         for m in GEMM_MS:
             xm = torch.randn(m, k, device=dev)
-            dt = _timeit(lambda: lin.gemm(xm), 50, dev)
-            gb = lin.nbytes / dt / 1e9
-            print(f"gemm  {n:6d}x{k:5d} M={m}    : {dt * 1e6:8.1f} us  {gb:6.1f} GB/s"
-                  f"  x{dt / dt1:4.2f} vs gemv", flush=True)
+            dt = _timeit(lambda: lin(xm), it, dev, warm=1)   # dequant + matmul
+            print(f"call  {n:6d}x{k:5d} M={m}  dequant+matmul : {dt * 1e6:8.1f} us"
+                  f"  {nb / dt / 1e9:6.1f} GB/s  x{dt / dt1:5.2f}", flush=True)
+            cfgs = list(dict.fromkeys(
+                [tuple(_gemm_config(m, n, k))]
+                + ([c + (td,) for c in GEMM_CFGS for td in (False, True)]
+                   if m in GEMM_SWEEP_MS else [])))
+            for cfg in cfgs:
+                try:
+                    dt = _timeit(lambda: lin.gemm(xm, cfg), it, dev, warm=1)
+                except Exception as exc:                    # a bad tile must not kill the job
+                    print(f"gemm  {n:6d}x{k:5d} M={m}  {str(cfg):24s} FAILED"
+                          f" {type(exc).__name__}: {str(exc)[:90]}", flush=True)
+                    continue
+                if cfg != tuple(_gemm_config(m, n, k)):     # the default is the floor, not a candidate
+                    key = (n, k, m)
+                    if key not in best or dt < best[key][0]:
+                        best[key] = (dt, cfg)
+                print(f"gemm  {n:6d}x{k:5d} M={m}  {str(cfg):24s} {dt * 1e6:8.1f} us"
+                      f"  {nb / dt / 1e9:6.1f} GB/s  x{dt / dt1:5.2f}", flush=True)
         del lin, qs, d, x1
         torch.xpu.empty_cache()
+    print("== summary (x = vs the autotuned single-row gemv) ==", flush=True)
+    for (n, k, m), (dt, cfg) in sorted(best.items()):
+        print(f"BEST {n:6d}x{k:5d} M={m}  {str(cfg):24s} {dt * 1e6:8.1f} us", flush=True)
 
 
 def measure(model, tp, ids, steps, ts, tag):
@@ -149,6 +182,12 @@ def generate(model, tok, dev, max_tokens, out_path, write, tag):
         torch.xpu.synchronize(dev)
         text = chat_prompt(p["messages"]) if "messages" in p else p["text"]
         ids = tok.encode(text)
+        if len(ids) + max_tokens + 2 > model.max_ctx:    # would raise "context full"
+            recs.append({"name": p["name"], "n_prompt": len(ids), "too_long": True})
+            if write:
+                print(f"[{tag}] {p['name']:<11s}: prompt {len(ids):4d} tok TOO LONG for ctx"
+                      f" {model.max_ctx}, skipped", flush=True)
+            continue
         logits = model.forward(ids)
         gen = []
         finite = True
@@ -204,7 +243,7 @@ def main():
                                             f"spec_gen_{tag}.json")
         generate(model, tok, dev, args.max_tokens, out_path, tp.is_main, tag)
     else:
-        measure(model, tok, dev, ids, args.steps, args.t, tag)
+        measure(model, tp, ids, args.steps, args.t, tag)
     tp.close()
 
 
