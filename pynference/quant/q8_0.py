@@ -71,30 +71,35 @@ def _q8_dequant(W, S, O, N, K, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr):
 _GEMM_MAX_M = 8
 
 
-def _gemm_config(m: int, n: int, k: int) -> tuple[int, int, int]:
-    """(BLOCK_N, BLOCK_K, num_warps) for `_q8_gemm`, fixed per M (no autotune).
+def _gemm_config(m: int, n: int, k: int) -> tuple[int, int, int, bool]:
+    """(BLOCK_N, BLOCK_K, num_warps, three_d) for `_q8_gemm`, fixed per M (no autotune).
 
     The two ranks must run the same kernel, and the only cost is reading N*K
     weight bytes, so the block shapes come from the weight, not from timings.
     """
-    if k >= 8192:
-        return 8, 256, 8
-    return 8, 512, 8
+    return 8, 256, 8, False
 
 
 @triton.jit
 def _q8_gemm(W, S, X, Y, N, K, M: tl.constexpr,
-             BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr):
+             BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr, THREE_D: tl.constexpr):
     """Y[m, n] = sum_k X[m, k] * W[n, k] * scale(n, k) for M rows, one pass over W.
 
     M is a constexpr: the compiler keeps exactly M accumulators and drops the
     rest. Each program owns BLOCK_N rows of W and walks K in BLOCK_K chunks.
+
+    Two ways to apply the block scales, both reading every weight byte once:
+    the plain one gathers `S[n, k // 32]` per weight element (one fp16 load per
+    element, 32 of them the same address); `THREE_D` instead tiles K as
+    (BLOCK_K/32, 32), so `S` is loaded once per 32 weights and broadcast, and
+    each row of X is reaped with two `tl.sum`. Measured in the S29 job.
     """
     pid = tl.program_id(0)
     rn = pid * BLOCK_N + tl.arange(0, BLOCK_N)
     nm = rn < N
     rn64 = rn.to(tl.int64)
     nb = K // 32
+    NB: tl.constexpr = BLOCK_K // 32
     a0 = tl.zeros((BLOCK_N,), dtype=tl.float32)
     a1 = tl.zeros((BLOCK_N,), dtype=tl.float32)
     a2 = tl.zeros((BLOCK_N,), dtype=tl.float32)
@@ -107,24 +112,42 @@ def _q8_gemm(W, S, X, Y, N, K, M: tl.constexpr,
         rk = k0 + tl.arange(0, BLOCK_K)
         km = rk < K
         m2 = nm[:, None] & km[None, :]
-        w = tl.load(W + rn64[:, None] * K + rk[None, :], mask=m2, other=0).to(tl.float32)
-        s = tl.load(S + rn64[:, None] * nb + (rk // 32)[None, :], mask=m2, other=0.0).to(tl.float32)
-        ws = w * s
-        a0 += tl.sum(ws * tl.load(X + rk, mask=km, other=0.0)[None, :], axis=1)
-        if M > 1:
-            a1 += tl.sum(ws * tl.load(X + K + rk, mask=km, other=0.0)[None, :], axis=1)
-        if M > 2:
-            a2 += tl.sum(ws * tl.load(X + 2 * K + rk, mask=km, other=0.0)[None, :], axis=1)
-        if M > 3:
-            a3 += tl.sum(ws * tl.load(X + 3 * K + rk, mask=km, other=0.0)[None, :], axis=1)
-        if M > 4:
-            a4 += tl.sum(ws * tl.load(X + 4 * K + rk, mask=km, other=0.0)[None, :], axis=1)
-        if M > 5:
-            a5 += tl.sum(ws * tl.load(X + 5 * K + rk, mask=km, other=0.0)[None, :], axis=1)
-        if M > 6:
-            a6 += tl.sum(ws * tl.load(X + 6 * K + rk, mask=km, other=0.0)[None, :], axis=1)
-        if M > 7:
-            a7 += tl.sum(ws * tl.load(X + 7 * K + rk, mask=km, other=0.0)[None, :], axis=1)
+        if THREE_D:
+            rnb = k0 // 32 + tl.arange(0, NB)
+            rk3 = rnb[:, None] * 32 + tl.arange(0, 32)[None, :]      # (NB, 32)
+            w3 = tl.load(W + rn64[:, None, None] * K + rk3[None, :, :],
+                         mask=nm[:, None, None] & (rk3 < K)[None, :, :], other=0)
+            s3 = tl.load(S + rn64[:, None] * nb + rnb[None, :],
+                         mask=nm[:, None] & (rnb < nb)[None, :], other=0.0).to(tl.float32)
+            ws = w3.to(tl.float32) * s3[:, :, None]
+        else:
+            w = tl.load(W + rn64[:, None] * K + rk[None, :], mask=m2, other=0).to(tl.float32)
+            s = tl.load(S + rn64[:, None] * nb + (rk // 32)[None, :], mask=m2, other=0.0).to(tl.float32)
+            ws = w * s
+        for m in range(8):        # plain Python range: traced M times, unrolled
+            if m < M:
+                if THREE_D:
+                    xm = tl.load(X + m * K + rk3, mask=rk3 < K, other=0.0)
+                    t = tl.sum(ws * xm[None, :, :], axis=2)
+                else:
+                    xm = tl.load(X + m * K + rk, mask=km, other=0.0)
+                    t = tl.sum(ws * xm[None, :], axis=1)
+                if m == 0:
+                    a0 += t
+                elif m == 1:
+                    a1 += t
+                elif m == 2:
+                    a2 += t
+                elif m == 3:
+                    a3 += t
+                elif m == 4:
+                    a4 += t
+                elif m == 5:
+                    a5 += t
+                elif m == 6:
+                    a6 += t
+                else:
+                    a7 += t
     tl.store(Y + rn64, a0, mask=nm)
     if M > 1:
         tl.store(Y + N + rn64, a1, mask=nm)
@@ -180,21 +203,22 @@ class QLinear:
         w = self.dequant(_Scratch.get(self.N * self.K, self.qs.device).view(self.N, self.K))
         return F.linear(x.to(torch.bfloat16), w).float()
 
-    def gemm(self, x: torch.Tensor, cfg: tuple[int, int, int] | None = None) -> torch.Tensor:
+    def gemm(self, x: torch.Tensor, cfg: tuple | None = None) -> torch.Tensor:
         """y = x @ W^T for 1 <= M <= 8 rows of fp32 x [M, K], reading W once.
 
         `__call__` is left untouched: this is the extra path a speculative
         verify needs (T rows for the price of one weight read). `cfg` overrides
-        (BLOCK_N, BLOCK_K, num_warps) for measurements only.
+        (BLOCK_N, BLOCK_K, num_warps[, THREE_D]) for measurements only.
         """
         m = x.shape[0]
         assert 1 <= m <= _GEMM_MAX_M, f"gemm supports 1..{_GEMM_MAX_M} rows, got {m}"
         assert x.shape[1] == self.K and x.dtype == torch.float32, (tuple(x.shape), self.K, x.dtype)
         x = x.contiguous()
         y = torch.empty(m, self.N, dtype=torch.float32, device=x.device)
-        bn, bk, nw = cfg or _gemm_config(m, self.N, self.K)
+        bn, bk, nw, three_d = cfg or _gemm_config(m, self.N, self.K)
         _q8_gemm[(triton.cdiv(self.N, bn),)](self.qs, self.d, x, y, self.N, self.K,
-                                             M=m, BLOCK_N=bn, BLOCK_K=bk, num_warps=nw)
+                                             M=m, BLOCK_N=bn, BLOCK_K=bk, THREE_D=three_d,
+                                             num_warps=nw)
         return y
 
     def rows_dequant(self, idx: torch.Tensor) -> torch.Tensor:
