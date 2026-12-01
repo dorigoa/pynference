@@ -1,0 +1,58 @@
+== start 08:49:43
+== canary gemma4 try1 exit 1 (08:51:07)
+== ours exit 0 (08:50:42)
+== regress gemma4: ppl 08:50:42
+== ppl exit 0 (08:51:07)
+Final estimate: PPL = 9985.5365 +/- 1464.13806  (2040 scored tokens, 9.3s)
+chat-it: max |dp| 2.09e-08 over top-10
+chat-en: max |dp| 8.42e-06 over top-10
+code: max |dp| 0.00e+00 over top-10
+raw: max |dp| 2.40e-02 over top-10
+ppl: baseline 10064.7540, now 9985.5365, rel diff 0.787%
+FAIL: chat-it: top-10 ids differ at step 2
+FAIL: code: top-10 ids differ at step 0
+FAIL: raw: max |dp| 2.40e-02 > 1e-3
+FAIL: ppl rel diff 0.787% > 0.1%
+FAIL
+== canary gemma4 try2 exit 1 (08:51:58)
+== ours exit 0 (08:51:38)
+== regress gemma4: ppl 08:51:38
+== ppl exit 0 (08:51:58)
+Final estimate: PPL = 9985.5365 +/- 1464.13806  (2040 scored tokens, 7.8s)
+chat-it: max |dp| 4.47e-08 over top-10
+chat-en: max |dp| 8.97e-06 over top-10
+code: max |dp| 0.00e+00 over top-10
+raw: max |dp| 3.03e-02 over top-10
+ppl: baseline 10064.7540, now 9985.5365, rel diff 0.787%
+FAIL: chat-it: top-10 ids differ at step 2
+FAIL: code: top-10 ids differ at step 0
+FAIL: raw: max |dp| 3.03e-02 > 1e-3
+FAIL: ppl rel diff 0.787% > 0.1%
+FAIL
+== tests/gpu exit 0 (08:55:47)
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+239 passed, 7 skipped, 1 warning in 227.02s (0:03:47)
+== canary gemma4 after pytest exit 1 (08:56:38)
+== ours exit 0 (08:56:17)
+== regress gemma4: ppl 08:56:17
+== ppl exit 0 (08:56:38)
+Final estimate: PPL = 9985.5365 +/- 1464.13806  (2040 scored tokens, 7.7s)
+chat-it: max |dp| 4.47e-08 over top-10
+chat-en: max |dp| 8.97e-06 over top-10
+code: max |dp| 0.00e+00 over top-10
+raw: max |dp| 3.03e-02 over top-10
+ppl: baseline 10064.7540, now 9985.5365, rel diff 0.787%
+FAIL: chat-it: top-10 ids differ at step 2
+FAIL: code: top-10 ids differ at step 0
+FAIL: raw: max |dp| 3.03e-02 > 1e-3
+FAIL: ppl rel diff 0.787% > 0.1%
+FAIL
+ 08:56:38 up 10:15,  3 users,  load average: 2.23, 3.22, 2.50
+total 16
+-rw-rw-r-- 1 alvise alvise 963 Dec  1 08:51 canary1.log
+-rw-rw-r-- 1 alvise alvise 962 Dec  1 08:51 canary2.log
+-rw-rw-r-- 1 alvise alvise 962 Dec  1 08:56 canary-after-pytest.log
+-rw-rw-r-- 1 alvise alvise 753 Dec  1 08:55 pytest-gpu.log
+== end 08:56:38
