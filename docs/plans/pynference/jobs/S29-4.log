@@ -1,0 +1,100 @@
+== start 03:55:31
+== canary gemma4 try1 exit 1 (03:57:26)
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (03:56:45)
+== regress gemma4: ppl 03:56:45
+== ppl exit 0 (03:57:26)
+Final estimate: PPL = 10098.7717 +/- 1479.38596  (2040 scored tokens, 10.4s)
+chat-it: max |dp| 1.98e-08 over top-10
+chat-en: max |dp| 2.79e-06 over top-10
+code: max |dp| 1.97e-04 over top-10
+raw: max |dp| 1.94e-03 over top-10
+ppl: baseline 10064.7540, now 10098.7717, rel diff 0.338%
+FAIL: chat-it: top-10 ids differ at step 2
+FAIL: raw: max |dp| 1.94e-03 > 1e-3
+FAIL: ppl rel diff 0.338% > 0.1%
+FAIL
+== canary gemma4 try2 exit 1 (03:58:22)
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (03:58:00)
+== regress gemma4: ppl 03:58:00
+== ppl exit 0 (03:58:22)
+Final estimate: PPL = 10098.7717 +/- 1479.38596  (2040 scored tokens, 7.6s)
+chat-it: max |dp| 2.05e-08 over top-10
+chat-en: max |dp| 3.02e-06 over top-10
+code: max |dp| 1.97e-04 over top-10
+raw: max |dp| 2.18e-03 over top-10
+ppl: baseline 10064.7540, now 10098.7717, rel diff 0.338%
+FAIL: chat-it: top-10 ids differ at step 2
+FAIL: raw: max |dp| 2.18e-03 > 1e-3
+FAIL: ppl rel diff 0.338% > 0.1%
+FAIL
+== gemv tile try1 exit 0 (03:58:33)
+[gemv] pid 108707 chosen BLOCK_N: 16, BLOCK_K: 256, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None, ir_override: None
+== gemv tile try2 exit 0 (03:58:44)
+[gemv] pid 108909 chosen BLOCK_N: 16, BLOCK_K: 256, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None, ir_override: None
+== gemv tile try3 exit 0 (03:58:54)
+[gemv] pid 109005 chosen BLOCK_N: 16, BLOCK_K: 256, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None, ir_override: None
+== ppl pinned gemv cfg 0 exit 0 (03:59:16)
+[pin] gemv config 0 = BLOCK_N: 4, BLOCK_K: 512, num_warps: 4, num_ctas: 1, num_stages: 3, maxnreg: None, ir_override: None, argv ['bench/ppl.py', '-m', '/nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf', '-c', '512', '--chunks', '8']
+[pin] gemv config 0 = BLOCK_N: 4, BLOCK_K: 512, num_warps: 4, num_ctas: 1, num_stages: 3, maxnreg: None, ir_override: None, argv ['bench/ppl.py', '-m', '/nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf', '-c', '512', '--chunks', '8']
+Final estimate: PPL = 10098.7717 +/- 1479.38596  (2040 scored tokens, 7.6s)
+== ppl pinned gemv cfg 4 exit 0 (03:59:37)
+[pin] gemv config 4 = BLOCK_N: 16, BLOCK_K: 256, num_warps: 4, num_ctas: 1, num_stages: 3, maxnreg: None, ir_override: None, argv ['bench/ppl.py', '-m', '/nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf', '-c', '512', '--chunks', '8']
+[pin] gemv config 4 = BLOCK_N: 16, BLOCK_K: 256, num_warps: 4, num_ctas: 1, num_stages: 3, maxnreg: None, ir_override: None, argv ['bench/ppl.py', '-m', '/nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf', '-c', '512', '--chunks', '8']
+Final estimate: PPL = 10098.7717 +/- 1479.38596  (2040 scored tokens, 7.7s)
+== ppl pinned gemv cfg 7 exit 0 (03:59:57)
+[pin] gemv config 7 = BLOCK_N: 32, BLOCK_K: 256, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None, ir_override: None, argv ['bench/ppl.py', '-m', '/nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf', '-c', '512', '--chunks', '8']
+[pin] gemv config 7 = BLOCK_N: 32, BLOCK_K: 256, num_warps: 8, num_ctas: 1, num_stages: 3, maxnreg: None, ir_override: None, argv ['bench/ppl.py', '-m', '/nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf', '-c', '512', '--chunks', '8']
+Final estimate: PPL = 10098.7717 +/- 1479.38596  (2040 scored tokens, 7.7s)
+== canary qwen35-27b exit 0 (04:01:32)
+chat-en: 'We need to respond to user: "Write a haiku about the sea." Simple. Need final on'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Octavian, the adopted son of Julius Caesar, was granted the title Augustus by t'
+== ours exit 0 (04:01:04)
+== regress qwen35-27b: ppl 04:01:04
+== ppl exit 0 (04:01:32)
+Final estimate: PPL = 1.0167 +/- 0.00624  (2040 scored tokens, 13.4s)
+chat-it: max |dp| 2.28e-05 over top-10
+chat-en: max |dp| 4.90e-05 over top-10
+code: max |dp| 3.91e-06 over top-10
+raw: max |dp| 1.62e-05 over top-10
+ppl: baseline 1.0167, now 1.0167, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (04:05:22)
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+239 passed, 7 skipped, 1 warning in 228.74s (0:03:48)
+== canary gemma4 after pytest exit 1 (04:06:12)
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (04:05:51)
+== regress gemma4: ppl 04:05:51
+== ppl exit 0 (04:06:12)
+Final estimate: PPL = 10098.7717 +/- 1479.38596  (2040 scored tokens, 8.1s)
+chat-it: max |dp| 2.05e-08 over top-10
+chat-en: max |dp| 3.02e-06 over top-10
+code: max |dp| 1.97e-04 over top-10
+raw: max |dp| 2.18e-03 over top-10
+ppl: baseline 10064.7540, now 10098.7717, rel diff 0.338%
+FAIL: chat-it: top-10 ids differ at step 2
+FAIL: raw: max |dp| 2.18e-03 > 1e-3
+FAIL: ppl rel diff 0.338% > 0.1%
+FAIL
+ 04:06:12 up  5:24,  3 users,  load average: 1.44, 2.58, 5.88
+total 52
+-rw-rw-r-- 1 alvise alvise  926 Dec  1 03:57 canary1.log
+-rw-rw-r-- 1 alvise alvise  925 Dec  1 03:58 canary2.log
+-rw-rw-r-- 1 alvise alvise  923 Dec  1 04:06 canary3-after-pytest.log
+-rw-rw-r-- 1 alvise alvise  822 Dec  1 04:01 canary-qwen35-27b.log
+-rw-rw-r-- 1 alvise alvise  127 Dec  1 03:58 gemv-tile1.log
+-rw-rw-r-- 1 alvise alvise  127 Dec  1 03:58 gemv-tile2.log
+-rw-rw-r-- 1 alvise alvise  127 Dec  1 03:58 gemv-tile3.log
+-rw-rw-r-- 1 alvise alvise  853 Dec  1 03:58 gemv_tile.py
+-rw-rw-r-- 1 alvise alvise  743 Dec  1 03:58 pin_gemv.py
+-rw-rw-r-- 1 alvise alvise 2175 Dec  1 03:59 ppl-pin0.log
+-rw-rw-r-- 1 alvise alvise 2177 Dec  1 03:59 ppl-pin4.log
+-rw-rw-r-- 1 alvise alvise 2177 Dec  1 03:59 ppl-pin7.log
+-rw-rw-r-- 1 alvise alvise  753 Dec  1 04:05 pytest-gpu.log
+== end 04:06:12
