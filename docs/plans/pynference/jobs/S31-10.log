@@ -1,0 +1,88 @@
+== start 19:21:58, battery budget 55 min
+== preflight exit 0 (19:22:00): devices 2 [0.0, 0.0]
+-- battery lengths='default(all 7)' start 19:22:00
+-- battery exit 1 (98s, 0 new RES, 19:23:38)
+== no result for: 5 500 1000 1020 1023 1024 1500 (rerun 1/3, cost 474s, 3200s left, 19:23:38)
+2026-12-01 19:23:28:(31480) |ERROR| [__safe_call_impl:51] [onecclAllGather] caught std::exception: level_zero backend failed with error: 40 (UR_RESULT_ERROR_OUT_OF_RESOURCES)
+[rank0]: RuntimeError: level_zero backend failed with error: 40 (UR_RESULT_ERROR_OUT_OF_RESOURCES)
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+-- battery lengths='5 500 1000 1020 1023 1024 1500' start 19:23:38
+-- battery exit 1 (438s, 0 new RES, 19:30:56)
+== no result for: 5 500 1000 1020 1023 1024 1500 (rerun 2/3, cost 1494s, 2752s left, 19:31:06)
+Timeout (0:07:00)!
+Timeout (0:07:00)!
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+-- battery lengths='5 500 1000 1020 1023 1024 1500' start 19:31:06
+-- battery exit 1 (441s, 0 new RES, 19:38:27)
+== no result for: 5 500 1000 1020 1023 1024 1500 (rerun 3/3, cost 1503s, 2301s left, 19:38:37)
+Timeout (0:07:00)!
+Timeout (0:07:00)!
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+== a rerun would cost 1503s, 2301s left (900s reserved for canary+suite): stopping the reruns (19:38:37)
+== NO RESULT for len 5
+== NO RESULT for len 500
+== NO RESULT for len 1000
+== NO RESULT for len 1020
+== NO RESULT for len 1023
+== NO RESULT for len 1024
+== NO RESULT for len 1500
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 19:22:02
+[gemma4] level=full lengths=[5, 500, 1000, 1020, 1023, 1024, 1500] window=1024 spec_max=8 cache=0.7GiB load=68s 19:23:11
+[gemma4] warm-up ok 19:23:21
+[gemma4] len 5 start 19:23:21
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 19:23:40
+[gemma4] level=full lengths=[5, 500, 1000, 1020, 1023, 1024, 1500] window=1024 spec_max=8 cache=0.7GiB load=10s 19:23:51
+[gemma4] warm-up ok 19:23:55
+[gemma4] len 5 start 19:23:55
+Timeout (0:07:00)!
+Timeout (0:07:00)!
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 19:31:09
+[gemma4] level=full lengths=[5, 500, 1000, 1020, 1023, 1024, 1500] window=1024 spec_max=8 cache=0.7GiB load=13s 19:31:22
+[gemma4] warm-up ok 19:31:26
+[gemma4] len 5 start 19:31:26
+Timeout (0:07:00)!
+Timeout (0:07:00)!
+2026-12-01 19:23:28:(31480) |ERROR| [__safe_call_impl:51] [onecclAllGather] caught std::exception: level_zero backend failed with error: 40 (UR_RESULT_ERROR_OUT_OF_RESOURCES)
+[rank0]: Traceback (most recent call last):
+[rank0]: RuntimeError: level_zero backend failed with error: 40 (UR_RESULT_ERROR_OUT_OF_RESOURCES)
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+== battery summary: 0 of 7 lengths reported (19:38:37)
+== TIME lines: 0 (19:38:37)
+== canary gemma4 exit 0 (19:39:33)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (19:39:08)
+== regress gemma4: ppl 19:39:08
+== ppl exit 0 (19:39:33)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 9.1s)
+chat-it: max |dp| 0.00e+00 over top-10
+chat-en: max |dp| 0.00e+00 over top-10
+code: max |dp| 0.00e+00 over top-10
+raw: max |dp| 0.00e+00 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (19:44:12)
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+257 passed, 7 skipped, 1 warning in 277.70s (0:04:37)
+ 19:44:12 up  1:02,  3 users,  load average: 3.35, 2.21, 4.06
+total 32
+-rw-rw-r-- 1 alvise alvise   817 Dec  1 19:39 canary.log
+-rw-rw-r-- 1 alvise alvise 18336 Dec  1 19:38 gemma-verify.log
+-rw-rw-r-- 1 alvise alvise    21 Dec  1 19:21 preflight.log
+-rw-rw-r-- 1 alvise alvise   753 Dec  1 19:44 pytest-gpu.log
+== end 19:44:12 job_rc=1
