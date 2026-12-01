@@ -1,0 +1,42 @@
+== start 12:52:33
+== canary gemma4 try1 exit 0 (12:53:58)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (12:53:28)
+== regress gemma4: ppl 12:53:28
+== ppl exit 0 (12:53:58)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 9.5s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (12:57:46)
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+239 passed, 7 skipped, 1 warning in 226.51s (0:03:46)
+== canary gemma4 after pytest exit 0 (12:58:40)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (12:58:17)
+== regress gemma4: ppl 12:58:17
+== ppl exit 0 (12:58:40)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 8.4s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+ 12:58:40 up  2:12,  3 users,  load average: 2.72, 4.62, 8.43
+total 12
+-rw-rw-r-- 1 alvise alvise 818 Dec  1 12:53 canary1.log
+-rw-rw-r-- 1 alvise alvise 817 Dec  1 12:58 canary-after-pytest.log
+-rw-rw-r-- 1 alvise alvise 753 Dec  1 12:57 pytest-gpu.log
+== end 12:58:40
