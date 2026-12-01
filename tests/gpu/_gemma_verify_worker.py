@@ -5,7 +5,11 @@ For each prompt length (5, 500, 1000, 1020, 1023, 1024, 1500: the 1024-slot ring
 crossed from both sides) the model runs 20 rounds of `verify` with a random
 T in 2..8 and `rollback` to a random point, then the logits of the 32 greedy
 steps taken from the rolled-back state are compared (C12) with the same 32 steps
-on a model that only ever received the kept tokens. Last, the cost of one
+on a model that only ever received the kept tokens -- replayed the production
+way, one `forward([t])` (a `decode`) per kept token, so that both paths run the
+same kernels and only `verify` differs from `decode`. The cache itself is also
+compared slot by slot (`CACHE`): the slots a `verify` never touched must be
+bit-identical, which is what catches a lost `rollback` row. Last, the cost of one
 `verify` (and of its `rollback`) against a decode step: c(T), the S31 target
 c(4) <= 1.6.
 
@@ -28,6 +32,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT)
 
 from pynference.gguf import GGUFFile                      # noqa: E402
+from pynference.kernels import kv_key_pos                 # noqa: E402
 from pynference.models import load_model                  # noqa: E402
 from pynference.parallel import TP                        # noqa: E402
 from pynference.tokenizer import chat_prompt, load_tokenizer  # noqa: E402
@@ -38,6 +43,7 @@ LENGTHS = [5, 500, 1000, 1020, 1023, 1024, 1500] if LEVEL == "full" else [1023]
 ROUNDS = 20 if LEVEL == "full" else 3
 CHECK = 32                       # steps compared after every rollback (C12: 32 passi)
 DLIM, GAPLIM = 2e-2, 5e-2        # C12 limits
+CACHE_LIM = 1e-3                 # cache slots no `verify` ever wrote: they must be identical
 SEED = 20251201
 
 PROMPTS = json.loads(open(os.path.join(ROOT, "tests", "golden",
@@ -92,11 +98,70 @@ def steps_driven(model, fed):
     return lg
 
 
+def replay(model, ids, extra):
+    """Rebuild a context the way production does without speculation: the prompt with the
+    same `forward` the speculative path made, then every extra token with `forward([t])`,
+    which with `fast_decode` *is* the `decode` step. A bulk `forward(ids + extra)` would
+    instead run the prefill path, and that is a different implementation: `QLinear.__call__`
+    with M > 1 dequantizes the weights to bf16 and calls oneDNN, where `decode` and `verify`
+    read the int8 weights in fp32 (quant/q8_0.py). ~4e-3 on every row of the context is
+    enough on its own to blow C12 out of the water over 32 steps (job S31-3: dmax 0.15 on a
+    99-token context, 9.3 at 1094, with the greedy token identical everywhere)."""
+    model.reset()
+    model.forward(ids)
+    for t in extra:
+        model.forward([t])
+
+
+def slot_groups(n_past: int, n_slots: int, window: int, L0: int, device):
+    """The two slot groups the cache probe looks at, as boolean masks over `n_slots`
+    (positions from `kv_key_pos`, so they say where a `verify` could have written):
+    `clean` holds a position < L0, so no `verify` ever touched it and both paths wrote it
+    with the same calls -> it must be bit-identical; `grown` holds one of the positions a
+    `verify` wrote and `decode` rewrote, where only the order of the fp32 sums differs.
+    Empty slots and slots holding a position >= n_past (a rejected row in a full cache,
+    never read again) are in neither group."""
+    kp = kv_key_pos(n_past, n_slots, window, device, dtype=torch.int64)
+    valid = (kp >= 0) & (kp < n_past)
+    return valid & (kp < L0), valid & (kp >= L0)
+
+
+def _group_max(d, mask):
+    """(max value, how many are not zero) over the slots of `mask`, 0 on an empty group."""
+    if not bool(mask.any()):
+        return 0.0, 0
+    v = d[mask]
+    return float(v.max()), int((v > 0).sum())
+
+
+def cache_probe(model, snap, n_past, L0):
+    """The cache the `verify` rounds left (`snap`, copied off the GPU before the 32 steps)
+    against the one `replay` built. Every layer, K and V, per slot: the largest |delta| and
+    the number of differing slots in the two groups of `slot_groups` (see `replay` for why
+    the clean group must be exactly 0: `rollback` restores what it saved bit for bit)."""
+    dev = model.tp.device
+    out = {}
+    for key in ("clean", "grown"):
+        out[key] = [0.0, 0]
+    for L, (kc, vc), (ka, va) in zip(model.layers, model.cache, snap):
+        window = model.cfg.window if L.swa else 0
+        clean, grown = slot_groups(n_past, window if window else model.max_ctx, window, L0, dev)
+        for cache, ref in ((kc, ka), (vc, va)):
+            d = (cache.float() - ref.to(dev).float()).abs().amax(dim=(0, 2))   # per slot
+            for key, mask in (("clean", clean), ("grown", grown)):
+                m, nz = _group_max(d, mask)
+                out[key][0] = max(out[key][0], m)
+                out[key][1] += nz
+    return out["clean"][0], out["clean"][1], out["grown"][0]
+
+
 def battery(model, ids, rounds, say):
-    """`rounds` verify+rollback rounds, then the 32-step C12 check against a model that
-    only received the kept tokens. Returns True when every step passes C12."""
+    """`rounds` verify+rollback rounds, then the 32-step C12 check against the same model
+    fed only the kept tokens the way the no-speculation loop feeds them. Returns True when
+    every step passes C12 and the cache probe finds no stray row."""
     rng = random.Random(SEED + len(ids))              # the same draws on both ranks
     pool = ids[:4096]                                 # draft from real token ids
+    L0 = len(ids)
     model.reset()
     pending = int(model.forward(ids).argmax())         # prefill, next token of the prompt
     kept = list(ids)                                  # what a clean model received
@@ -114,16 +179,20 @@ def battery(model, ids, rounds, say):
         verified += T
         accepted += k
     assert model.n_past == len(kept), (model.n_past, len(kept))
+    snap = [(k.cpu(), v.cpu()) for k, v in model.cache]     # the state the rounds left
 
     lA, fed = steps(model, pending)                    # from the rolled-back state
-    model.reset()
-    model.forward(kept)                                # the clean path: kept tokens only
+    replay(model, ids, kept[L0:])                       # the clean path, token by token
+    cmax, cnz, gmax = cache_probe(model, snap, len(kept), L0)
+    del snap
     lB = steps_driven(model, fed)                      # same tokens, so same contexts
     bad = near = 0
     worst_d = worst_gap = 0.0
+    curve = []
     for i in range(CHECK):
         ok, d, gap, same = c12(lA[i], lB[i])           # `same` = the greedy token is identical
         worst_d = max(worst_d, d)
+        curve.append(d)
         if not ok or not same:
             bad += 1
             worst_gap = max(worst_gap, gap)
@@ -131,10 +200,21 @@ def battery(model, ids, rounds, say):
                 f"ours={int(lA[i].argmax())} clean={int(lB[i].argmax())}", flush=True)
         elif gap < GAPLIM:
             near += 1
+    okc = bad == 0 and cmax <= CACHE_LIM
     say(f"RES len={len(ids):<5d} rounds={rounds} verified={verified:<4d} kept={accepted:<4d} "
-        f"ctx={model.n_past:<5d} dmax={worst_d:.2e} steps_out={bad} near_ties={near} "
-        f"{'OK' if bad == 0 else 'FAIL'}", flush=True)
-    return bad == 0
+        f"ctx={len(kept):<5d} dmax={worst_d:.2e} steps_out={bad} near_ties={near} "
+        f"{'OK' if okc else 'FAIL'}", flush=True)
+    say("CURVE len=%-5d d=%s" % (len(ids), " ".join(f"{d:.1e}" for d in curve)), flush=True)
+    say(f"CACHE len={len(ids):<5d} clean={cmax:.2e}/{cnz} grown={gmax:.2e} (untouched/"
+        f"verify-written slots, |d| and count)", flush=True)
+
+    model.reset()
+    model.forward(kept)                                # info only: a bulk prefill is the
+    lC = steps_driven(model, fed)                      # bf16 path, not a C12 reference
+    pmax = max(c12(lA[i], lC[i])[1] for i in range(CHECK))
+    say(f"PRE len={len(ids):<5d} dmax={pmax:.2e} (bulk-prefill reference, not a gate)",
+        flush=True)
+    return okc
 
 
 def timed(fn, dev, n=30, warm=3):

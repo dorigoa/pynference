@@ -1,0 +1,99 @@
+== start 15:00:32
+== verify battery exit 1 (15:02:02)
+[gemma4] level=full window=1024 spec_max=8 load=15s 15:00:51
+    step 0 d=7.60e-02 gap=3.47e-01 same=True ours=496 clean=496
+    step 1 d=3.66e-02 gap=1.87e+00 same=True ours=1292 clean=1292
+    step 2 d=2.60e-02 gap=1.91e+00 same=True ours=531 clean=531
+    step 3 d=5.35e-02 gap=2.71e+00 same=True ours=9279 clean=9279
+    step 4 d=6.59e-02 gap=1.22e+00 same=True ours=506 clean=506
+    step 5 d=4.25e-02 gap=2.88e+00 same=True ours=9279 clean=9279
+    step 6 d=2.77e-02 gap=1.27e+00 same=True ours=9279 clean=9279
+    step 7 d=2.05e-02 gap=3.50e+00 same=True ours=9279 clean=9279
+    step 8 d=3.44e-02 gap=3.85e+00 same=True ours=9279 clean=9279
+    step 9 d=3.58e-02 gap=3.54e+00 same=True ours=9279 clean=9279
+    step 10 d=3.01e-02 gap=3.31e+00 same=True ours=9279 clean=9279
+    step 11 d=4.19e-02 gap=4.34e+00 same=True ours=9279 clean=9279
+    step 12 d=4.14e-02 gap=4.45e+00 same=True ours=9279 clean=9279
+    step 13 d=4.31e-02 gap=5.05e+00 same=True ours=9279 clean=9279
+    step 14 d=5.53e-02 gap=5.17e+00 same=True ours=9279 clean=9279
+    step 15 d=5.01e-02 gap=5.64e+00 same=True ours=9279 clean=9279
+    step 16 d=4.69e-02 gap=5.53e+00 same=True ours=9279 clean=9279
+    step 17 d=3.95e-02 gap=5.91e+00 same=True ours=9279 clean=9279
+    step 18 d=3.66e-02 gap=3.56e+00 same=True ours=9279 clean=9279
+    step 19 d=1.32e-01 gap=2.57e+00 same=True ours=759 clean=759
+    step 20 d=2.83e-02 gap=3.58e-01 same=True ours=537 clean=537
+    step 23 d=2.29e-02 gap=4.79e+00 same=True ours=537 clean=537
+    step 25 d=1.52e-01 gap=4.37e+00 same=True ours=537 clean=537
+    step 26 d=3.78e-02 gap=4.74e+00 same=True ours=537 clean=537
+    step 27 d=3.08e-02 gap=3.98e+00 same=True ours=537 clean=537
+RES len=5     rounds=20 verified=109  kept=62   ctx=99    dmax=1.52e-01 steps_out=25 near_ties=0 FAIL
+[gemma4] len 5 done 15:01:11
+    step 0 d=1.16e+00 gap=4.49e+00 same=True ours=1852 clean=1852
+    step 1 d=6.75e-01 gap=7.73e+00 same=True ours=715 clean=715
+    step 2 d=6.97e-01 gap=6.88e+00 same=True ours=1852 clean=1852
+    step 3 d=3.88e-01 gap=6.00e+00 same=True ours=715 clean=715
+    step 4 d=5.59e-01 gap=8.65e+00 same=True ours=1852 clean=1852
+    step 5 d=2.62e+00 gap=3.57e+00 same=True ours=715 clean=715
+    step 6 d=2.09e+00 gap=9.23e+00 same=True ours=1852 clean=1852
+    step 7 d=8.32e-01 gap=2.10e+00 same=True ours=715 clean=715
+    step 8 d=1.53e+00 gap=1.05e+01 same=True ours=1852 clean=1852
+    step 9 d=1.93e+00 gap=7.56e+00 same=True ours=715 clean=715
+    step 10 d=3.67e-01 gap=1.01e+01 same=True ours=1852 clean=1852
+    step 11 d=1.03e+00 gap=8.60e+00 same=True ours=715 clean=715
+    step 12 d=4.48e-01 gap=1.18e+01 same=True ours=1852 clean=1852
+    step 13 d=4.69e-01 gap=8.61e+00 same=True ours=715 clean=715
+    step 14 d=3.82e-01 gap=1.14e+01 same=True ours=1852 clean=1852
+    step 15 d=1.83e+00 gap=9.53e+00 same=True ours=715 clean=715
+    step 16 d=6.91e-01 gap=1.15e+01 same=True ours=1852 clean=1852
+    step 17 d=6.27e-01 gap=1.02e+01 same=True ours=715 clean=715
+    step 18 d=8.23e-01 gap=1.14e+01 same=True ours=1852 clean=1852
+    step 19 d=2.15e+00 gap=6.73e+00 same=True ours=715 clean=715
+    step 20 d=2.11e+00 gap=1.25e+01 same=True ours=1852 clean=1852
+    step 21 d=1.07e+00 gap=1.07e+01 same=True ours=715 clean=715
+    step 22 d=3.00e-01 gap=1.27e+01 same=True ours=1852 clean=1852
+    step 23 d=7.25e-01 gap=1.14e+01 same=True ours=715 clean=715
+    step 24 d=7.85e-01 gap=1.10e+01 same=True ours=1852 clean=1852
+    step 25 d=3.61e-01 gap=9.96e+00 same=True ours=715 clean=715
+    step 26 d=1.68e+00 gap=1.60e+01 same=True ours=1852 clean=1852
+    step 27 d=5.61e-01 gap=1.15e+01 same=True ours=715 clean=715
+    step 28 d=5.59e-01 gap=1.21e+01 same=True ours=1852 clean=1852
+    step 29 d=3.58e-01 gap=1.31e+01 same=True ours=715 clean=715
+    step 30 d=1.98e+00 gap=1.42e+01 same=True ours=1852 clean=1852
+    step 31 d=8.32e-01 gap=1.14e+01 same=True ours=715 clean=715
+------------------------------------------------------------
+Root Cause (first observed failure):
+[0]:
+  time      : 2026-12-01_15:02:02
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 110836) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+== canary gemma4 exit 0 (15:03:00)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (15:02:35)
+== regress gemma4: ppl 15:02:35
+== ppl exit 0 (15:03:00)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 10.0s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 1 (15:07:21)
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+1 failed, 256 passed, 7 skipped, 1 warning in 259.79s (0:04:19)
+ 15:07:21 up  4:21,  3 users,  load average: 2.27, 3.52, 5.64
+total 32
+-rw-rw-r-- 1 alvise alvise   819 Dec  1 15:03 canary.log
+-rw-rw-r-- 1 alvise alvise 17844 Dec  1 15:02 gemma-verify.log
+-rw-rw-r-- 1 alvise alvise  7989 Dec  1 15:07 pytest-gpu.log
+== end 15:07:21
