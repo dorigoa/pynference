@@ -6,10 +6,16 @@ gate would turn a red job green: this checks the rule of C12 -- |delta| <= 2e-2 
 (top1 - top2 < 5e-2 on the clean path) -- and that the delta really only looks at
 those 10 logits. Importing the worker needs no GPU: at import it only reads torch and
 `tests/golden/spec_prompts.json`.
+
+Also tested here, same reason: the helpers the worker decides and prints with -- the
+sequence clause of C12 (`first_diff`, `token_gate`), the fp16 ulp the cache probe measures
+rounding in (`fp16_ulp`, `ulp_stats`) and `row_delta`, the |delta| of a whole run.
 """
 import importlib.util
+import math
 import pathlib
 
+import pytest
 import torch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -98,3 +104,70 @@ def test_battery_shape_is_read_from_the_environment():
         assert w.LENGTHS == [5, 500, 1000, 1020, 1023, 1024, 1500]   # the ring crossed twice
         assert w.ROUNDS == 20
     assert w.CHECK == 32 and w.DLIM == 2e-2 and w.GAPLIM == 5e-2
+
+
+# ---- the second clause of C12: the greedy sequences of the two paths ----
+
+def test_first_diff_marks_where_the_two_runs_part():
+    assert w.first_diff([1, 2, 3], [1, 2, 3]) == 3                  # identical: no divergence
+    assert w.first_diff([1, 2, 9, 4], [1, 2, 7, 4]) == 2
+    assert w.first_diff([1, 2], [1, 2, 3]) == 2                     # one is the other's prefix
+    assert w.first_diff([], [5]) == 0
+
+
+def test_token_gate_only_forgives_a_near_tie():
+    assert w.token_gate([(True, 12.0)] * 32) == (True, [])     # near ties are only reported
+    assert w.token_gate([(True, 12.0), (True, 1e-3), (True, 12.0)]) == (True, [])
+    ok, at = w.token_gate([(True, 12.0), (False, 11.0)])            # parted at a clear winner
+    assert not ok and at == [1]
+    ok, at = w.token_gate([(True, 12.0), (False, 1e-3)])            # parted at a near tie
+    assert ok and at == [1]
+
+
+# ---- the fp16 ulp: the unit the cache probe measures rounding in ----
+
+def test_fp16_ulp_is_the_spacing_of_the_exponent():
+    assert w.fp16_ulp(0.0) == 0.0
+    assert w.fp16_ulp(1.0) == 2.0 ** -10                            # fp16 has 10 explicit bits
+    assert w.fp16_ulp(2.0) == 2.0 ** -9 and w.fp16_ulp(0.5) == 2.0 ** -11
+    assert w.fp16_ulp(-4.0) == 2.0 ** -8                            # the sign does not matter
+    for v in (1.0, 1.5, 3.7, 0.0312):
+        t = torch.tensor([v], dtype=torch.float16)
+        nxt = torch.nextafter(t, torch.full_like(t, float("inf")))
+        assert abs((nxt - t).item() - w.fp16_ulp(v)) < 1e-12         # really one step
+
+
+def test_fp16_ulp_of_the_value_the_probe_measured():
+    # 7.8e-3 (job S31-4, the grown slots) is 2 steps of a value of ~4, 8 of a value of ~1
+    assert 7.8e-3 / w.fp16_ulp(4.0) == pytest.approx(2.0, abs=0.2)
+    assert 7.8e-3 / w.fp16_ulp(1.0) == pytest.approx(8.0, abs=0.5)
+
+
+def test_ulp_stats_reads_a_group_of_slots():
+    d = torch.tensor([0.0, 0.0, 7.8e-3, 9.9, 0.0])                  # per slot
+    ref = torch.tensor([1.0, 4.0, 4.0, 5.0, 0.0])
+    mask = torch.tensor([True, True, True, True, False])
+    a, rel, ulp, nz = w.ulp_stats(d, ref, mask)
+    assert a == pytest.approx(9.9) and nz == 2                       # two slots differ
+    assert rel == pytest.approx(9.9 / 5.0)                           # vs the largest |ref|
+    assert ulp == pytest.approx(9.9 / w.fp16_ulp(5.0), rel=1e-3)     # 9.9 is the worst ratio
+    assert w.ulp_stats(d, ref, torch.zeros(5, dtype=torch.bool)) == (0.0, 0.0, 0.0, 0)
+
+
+def test_ulp_stats_survives_a_slot_whose_reference_is_zero():
+    # a difference where the clean path stored exact 0: reported, never a division by zero
+    a, rel, ulp, nz = w.ulp_stats(torch.tensor([1e-3]), torch.tensor([0.0]),
+                                  torch.tensor([True]))
+    assert nz == 1 and ulp > 0 and rel > 1e6         # 1e-3 over a reference of 0
+
+
+def test_row_delta_also_only_sees_the_ten_highest():
+    v = torch.zeros(64)
+    v[0], v[1] = 30.0, 29.0
+    u = v.clone()
+    u[3] = 12.0                                                      # rank 11 of b: ignored
+    assert w.row_delta([u], [v]) == 0.0
+    u2 = v.clone()
+    u2[0] += 0.5
+    assert w.row_delta([u2], [v]) == pytest.approx(0.5)
+    assert w.row_delta([v], [v]) == 0.0

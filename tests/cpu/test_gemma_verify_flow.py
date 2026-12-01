@@ -1,0 +1,265 @@
+"""The S31 GPU worker driven on the CPU against a fake model, so the job cannot die on the
+control flow (`battery`, `same_state`, `chaos`, `cache_probe` are ~200 lines that otherwise
+only ever run on the two GPUs, once per window).
+
+The fake writes the KV rows where the real one does (`p % window` for a sliding layer, `p`
+for a full one, `kv_key_pos`), saves what a `verify` overwrites and gives it back on
+`rollback` with the same `ring_restore` the model uses, so the worker's cache probe sees a
+ring that behaves. Its logits are a function of the cache itself -- read back from the full
+layer, the only one that records the whole context -- which is what makes the checks
+decidable here: replaying the kept tokens must give the same logits as the speculative
+state (and the probe must catch a row restored from the wrong slot, the case planted below).
+What it cannot do is *amplify*: it has no attention, so `DRIFT` and `CHAOS` measure nothing
+beyond the flow. Importing the worker needs no GPU.
+"""
+import importlib.util
+import pathlib
+import random
+
+import pytest
+import torch
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location(
+    "gemma_verify_worker", ROOT / "tests" / "gpu" / "_gemma_verify_worker.py")
+w = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(w)
+
+from pynference.kernels import kv_key_pos          # noqa: E402
+from pynference.models.gemma4 import ring_restore  # noqa: E402
+
+WINDOW, MAX_CTX, N_V = 8, 128, 16                  # the ring is crossed by the rounds
+FULL = 2                                            # the one full layer of the three
+
+
+class _Cfg:
+    window = WINDOW
+
+
+class _Layer:
+    def __init__(self, swa):
+        self.swa = swa
+
+
+class FakeGemma:
+    """Sliding layers 0 and 1 (ring of `WINDOW`), full layer `FULL` (`MAX_CTX` slots), one
+    KV head of 4 dims. The K row of position `p`, token `t`, layer `il` is the constant
+    `t + 0.25 * il + 0.0625 * (p % 4)`: distinct per (token, position), fp16-exact, and
+    identical whether `decode` or `verify` wrote it."""
+
+    spec_max = 8
+    max_ctx = MAX_CTX
+    cfg = _Cfg()
+    tp = type("TP", (), {"device": "cpu"})()
+
+    def __init__(self):
+        self.layers = [_Layer(True), _Layer(True), _Layer(False)]
+        self.verify_calls = 0
+        self.reset()
+
+    def reset(self):
+        self.n_past = 0
+        self._vmark = None
+        self.cache = []
+        for L in self.layers:
+            n = WINDOW if L.swa else MAX_CTX
+            k = torch.zeros(1, n, 4, dtype=torch.float16)
+            self.cache.append((k, torch.zeros_like(k)))
+
+    @staticmethod
+    def _row(tok, pos, il):
+        return float(tok) + 0.25 * il + 0.0625 * (pos % 4)
+
+    def _write(self, pos, tok):
+        for il, L in enumerate(self.layers):
+            n = WINDOW if L.swa else MAX_CTX
+            v = self._row(tok, pos, il)
+            self.cache[il][0][:, pos % n] = v
+            self.cache[il][1][:, pos % n] = v + 1.0
+
+    def _token_at(self, p):
+        """The token of position `p`, read back out of the full cache: slot `p` holds it
+        forever, so the full layer is the record of the context (the ring keeps only the
+        last `WINDOW`, and a rejected row sits in both until something overwrites it)."""
+        v = float(self.cache[FULL][0][0, p, 0])
+        return round(v - 0.25 * FULL - 0.0625 * (p % 4))
+
+    def context(self, n=None):
+        return [self._token_at(p) for p in range(self.n_past if n is None else n)]
+
+    def _logits(self, ctx):
+        """A deterministic function of the context only: the greedy token walks the context,
+        so a 32-step run visits 32 different rows, always with a clear winner (no near tie
+        that could excuse something the fake did wrong)."""
+        out = torch.zeros(N_V)
+        out[(sum(ctx) * 7 + len(ctx)) % N_V] = 30.0
+        out[(sum(ctx) * 7 + len(ctx) + 5) % N_V] = 20.0
+        return out
+
+    def forward(self, tokens, chunk: int = 512, all_logits: bool = False):
+        for i, t in enumerate(tokens):
+            self._write(self.n_past + i, t)
+        self.n_past += len(tokens)
+        self._vmark = None
+        return self._logits(self.context())
+
+    def decode(self, token):
+        self._write(self.n_past, token)
+        self.n_past += 1
+        return self._logits(self.context())
+
+    def verify(self, tokens):
+        T = len(tokens)
+        assert 2 <= T <= self.spec_max and self.n_past + T <= self.max_ctx, (T, self.n_past)
+        pos0 = self.n_past
+        self.verify_calls += 1
+        self._save = []
+        for il, L in enumerate(self.layers):
+            if not L.swa:
+                self._save.append(None)
+                continue
+            slots = [(pos0 + i) % WINDOW for i in range(T)]
+            self._save.append((self.cache[il][0][:, slots].clone(),
+                               self.cache[il][1][:, slots].clone()))
+        for i, t in enumerate(tokens):
+            self._write(pos0 + i, t)
+        # row i is what the model sees after `ids` + the first i+1 rows, and `attn_verify`
+        # really reads only those: `pos >= key_pos` keeps the rows ahead of it out
+        lg = torch.stack([self._logits(self.context(pos0 + i + 1)) for i in range(T)])
+        self.n_past = pos0 + T
+        self._vmark = (pos0, T)
+        return lg
+
+    def rollback(self, n):
+        pos0, T = self._vmark
+        assert self.n_past == pos0 + T and pos0 + 1 <= n <= pos0 + T, (n, pos0, T)
+        if n < pos0 + T:
+            for il, L in enumerate(self.layers):
+                if not L.swa:
+                    continue
+                ks, vs = self._save[il]
+                for j, (a, b, s) in enumerate(ring_restore(pos0, n - pos0, T, WINDOW)):
+                    self.cache[il][0][:, a:b] = ks[:, s:s + b - a]
+                    self.cache[il][1][:, a:b] = vs[:, s:s + b - a]
+        self.n_past = n
+        self._vmark = None
+
+
+def _ids(n=12):
+    return [(i * 3 + 5) % 9 + 1 for i in range(n)]            # small tokens, no zeros
+
+
+def _say():
+    lines = []
+    return (lambda *a, **k: lines.append(" ".join(str(x) for x in a))), lines
+
+
+def test_the_fake_ring_restores_what_a_rollback_rejects():
+    """Before the worker can be trusted to tell a wrong row from noise, the fake has to be
+    a ring that behaves: after `verify` + `rollback`, every slot must hold the row of the
+    position `kv_key_pos` gives it, which the full layer records independently."""
+    m = FakeGemma()
+    rows = [7, 4, 9, 6, 5, 3, 2, 8]
+    for keep in (1, 3, 8):
+        m.reset()
+        ids = _ids(12)
+        m.forward(ids)
+        pos0 = m.n_past
+        m.verify(rows)
+        m.rollback(pos0 + keep)
+        assert m.n_past == pos0 + keep
+        kp = kv_key_pos(m.n_past, WINDOW, WINDOW, "cpu", dtype=torch.int64)
+        touched = 0
+        for j in range(WINDOW):                                  # every slot, in place
+            pos = int(kp[j])
+            assert 0 <= pos < m.n_past                           # the ring is full
+            assert float(m.cache[0][0][0, j, 0]) == FakeGemma._row(m._token_at(pos), pos, 0)
+            touched += 1 if pos >= pos0 else 0                   # kept rows are the verify's
+        assert touched == keep
+        assert m._token_at(pos0) == rows[0]                      # row 0 always survives
+
+
+def test_battery_passes_a_worker_shaped_model_and_reads_the_same_lines():
+    m = FakeGemma()
+    say, lines = _say()
+    assert w.battery(m, _ids(12), 3, False, say) is True, "\n".join(lines)
+    for tag in ("RES ", "CURVE ", "TEXT ", "CACHE ", "PRE ", "SAME "):
+        assert any(l.startswith(tag) for l in lines), (tag, lines)
+    res = next(l for l in lines if l.startswith("RES "))
+    assert "steps_cmp=32" in res and "steps_out=0" in res and res.endswith("OK")
+    assert "drift=0.00e+00" in res                                # same tokens, same state
+    assert next(l for l in lines if l.startswith("SAME ")).endswith("OK")
+    assert "identical" in next(l for l in lines if l.startswith("TEXT "))
+    assert "clean=0.0e+00/0" in next(l for l in lines if l.startswith("CACHE "))
+    assert m.verify_calls > 3                                      # the rounds really ran
+
+
+def _state_the_probe_compares():
+    """The pair of states the probe is given in production: a context of `L0` + 3 tokens
+    whose last three rows were written by the other path, and the host copy of the cache the
+    `verify` rounds left (`snap`) -- the same number of tokens on both sides, which is what
+    makes a difference in the grown group rounding rather than a whole row."""
+    m = FakeGemma()
+    ids = _ids(12)
+    m.forward(ids)
+    L0 = m.n_past
+    for t in (3, 5, 7):                                          # the rows a verify kept
+        m.decode(t)
+    assert m.n_past == L0 + 3
+    snap = [(k.clone(), v.clone()) for k, v in m.cache]
+    return m, snap, L0
+
+
+def test_the_probe_finds_a_row_restored_from_the_wrong_slot():
+    """A `rollback` that drops a row leaves it in a slot that is read again as the older
+    position: the clean group is the one that must catch it, because no `verify` ever
+    touched those slots -- so any difference there is an error, not rounding."""
+    m, snap, L0 = _state_the_probe_compares()
+    assert int(w.slot_groups(m.n_past, WINDOW, WINDOW, L0, "cpu")[0].sum()) == WINDOW - 3
+    snap[0][0][:, 3] += 0.5                                       # the state the rounds "left"
+    probe = w.cache_probe(m, snap, m.n_past, L0)
+    assert probe["clean_abs"] == pytest.approx(0.5) and probe["clean_nz"] == 1
+    assert probe["clean_ulp"] > 100                               # ~100 fp16 steps: a row
+    assert probe["clean_abs"] > w.CACHE_LIM                       # what `battery` gates on
+    assert probe["grown_abs"] == 0.0 and probe["grown_nz"] == 0   # nothing else moved
+
+
+def test_the_probe_measures_the_rounding_of_a_verify_written_slot():
+    """The grown group holds a row the `verify` wrote and `decode` rewrote: reading it back
+    is expected to move by a couple of fp16 steps (that is what job S31-4 measured, 7.8e-3
+    on rows of ~4), and `ulp_stats` has to say so in steps, not in absolute values."""
+    m, snap, L0 = _state_the_probe_compares()
+    slot = L0 + 1                                                 # full layer: slot == position
+    ulp = w.fp16_ulp(FakeGemma._row(5, slot, FULL))
+    snap[FULL][0][:, slot] += 2 * ulp                             # two roundings, one value
+    probe = w.cache_probe(m, snap, m.n_past, L0)
+    assert probe["grown_abs"] == pytest.approx(2 * ulp, rel=1e-3) and probe["grown_nz"] == 1
+    assert probe["grown_ulp"] == pytest.approx(2.0, rel=1e-3)     # exactly two fp16 steps
+    assert probe["grown_rel"] < 1e-2                              # small next to the values
+    assert probe["grown_abs"] < w.GROWNLIM                        # what `battery` gates on
+    assert probe["clean_abs"] == 0.0
+
+
+def test_same_state_compares_the_rows_of_a_verify_with_the_same_decodes():
+    m = FakeGemma()
+    say, lines = _say()
+    assert w.same_state(m, _ids(12), _ids(30), random.Random(1), say) is True
+    line = next(l for l in lines if l.startswith("SAME "))
+    assert "pure=0.00e+00" in line and "cont=0.00e+00" in line and line.endswith("OK")
+    assert m.verify_calls == len(w.T_SAME)                         # one block per T
+    assert m.n_past == 12 + max(w.T_SAME)                          # the chain really ran
+
+
+def test_chaos_replays_bit_for_bit_and_only_moves_one_element():
+    """`CHAOS` is the amplification measurement; here only its plumbing is testable -- the
+    fake has no attention, so its logits read the full cache and one ulp of a ring row moves
+    nothing (`d` must be 0, and that is a property of the fake, not a promise)."""
+    m = FakeGemma()
+    m.forward(_ids(12))
+    n_past = m.n_past
+    snap = [(k.clone(), v.clone()) for k, v in m.cache]
+    d, rep, step, ref = w.chaos(m, snap, n_past, start=1, layer=0)
+    assert rep == 0.0                                              # a restored cache replays
+    assert d == 0.0
+    assert step == w.fp16_ulp(ref) and step > 0                    # exactly one ulp was moved
+    assert float(snap[0][0][0, (n_past - 3) % WINDOW, 0]) == ref   # the value is still there

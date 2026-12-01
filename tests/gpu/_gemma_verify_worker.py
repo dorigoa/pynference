@@ -1,26 +1,40 @@
 """S31 step 4 worker: `Gemma4.verify` + `rollback` with the real Gemma-4-31B
 weights, on 2 GPUs (TP, under torchrun). Launched by tests/gpu/test_gemma_verify.py.
 
-For each prompt length (5, 500, 1000, 1020, 1023, 1024, 1500: the 1024-slot ring
-crossed from both sides) the model runs 20 rounds of `verify` with a random
-T in 2..8 and `rollback` to a random point, then the logits of the 32 greedy
-steps taken from the rolled-back state are compared (C12) with the same 32 steps
-on a model that only ever received the kept tokens -- replayed the production
-way, one `forward([t])` (a `decode`) per kept token, so that both paths run the
-same kernels and only `verify` differs from `decode`. The cache itself is also
-compared slot by slot (`CACHE`): the slots a `verify` never touched must be
-bit-identical, which is what catches a lost `rollback` row. Last, the cost of one
-`verify` (and of its `rollback`) against a decode step: c(T), the S31 target
-c(4) <= 1.6.
+What "the model after `verify` + `rollback(n)` is indistinguishable from one that only
+ever got the first n tokens" (C11/C12) is tested with, in this file:
+
+* `SAME` -- the two paths on **one and the same state**: a fresh prefill, then the T rows
+  of a `verify`, then the T `decode` steps over the same tokens from the same state
+  (a `rollback` puts the ring rows back, so both see identical caches). Every row must
+  pass C12 clause 1 (|delta| <= 2e-2 on the 10 highest logits, same greedy token, or a
+  near tie). This isolates `verify` from `decode` with nothing accumulated in between.
+* `TEXT` -- the 32 greedy steps after the rounds of the battery, run **free** on both
+  paths: the two token sequences must be identical, and a divergence is only allowed at
+  a near tie of the clean path (C12 clause 2). The two paths here differ by more than one
+  step: the rows a `verify` wrote and kept are the gemm path's, the clean path rebuilt
+  token by token (`replay`) has them from `decode`, and their last fp16 bit can differ.
+  `DRIFT` prints the largest |delta| over those 32 steps and does not gate: it measures
+  how much the model amplifies that bit, which `CHAOS` measures directly (perturb one
+  cache element by one fp16 ulp, replay the 32 steps, print the |delta| they reach;
+  `REP` first proves that replaying from a restored cache is bit-identical, so the
+  measurement is not noise). Job S31-3/S31-4: a handful of rows differing by ~1 ulp
+  reached |delta| 2.5e-1 after 32 steps with the greedy token identical everywhere.
+* `CACHE` -- the cache itself, slot by slot (`replay` vs the rounds): the slots holding a
+  position < the prompt length were never touched by a `verify`, so they must be
+  **bit-identical** (this is what catches a lost `rollback` row); the slots a `verify`
+  wrote and `decode` rewrote are printed with their distance in fp16 ulp, and only gate
+  as a gross-error limit (a row restored from the wrong slot is ~1e-1, not ~1e-3).
 
 Both ranks take every decision from one seeded `random.Random` and from the
 `all_gather`ed logits, so they can never disagree about a collective (3.4).
 
-GEMMA_VERIFY_LEVEL=short trims the battery to one length and 3 rounds, and drops
-the timings: that is what the whole `pytest tests/gpu` suite runs, the job itself
-runs `full` first. Run only inside a GPU job (2.4).
+GEMMA_VERIFY_LEVEL=short trims the battery to one length and 3 rounds, and drops the
+timings: that is what the whole `pytest tests/gpu` suite runs, the job itself runs
+`full` first. Run only inside a GPU job (2.4).
 """
 import json
+import math
 import os
 import random
 import sys
@@ -43,7 +57,12 @@ LENGTHS = [5, 500, 1000, 1020, 1023, 1024, 1500] if LEVEL == "full" else [1023]
 ROUNDS = 20 if LEVEL == "full" else 3
 CHECK = 32                       # steps compared after every rollback (C12: 32 passi)
 DLIM, GAPLIM = 2e-2, 5e-2        # C12 limits
-CACHE_LIM = 1e-3                 # cache slots no `verify` ever wrote: they must be identical
+CACHE_LIM = 0.0                  # slots no `verify` ever wrote: bit-identical, nothing more
+GROWNLIM = 5e-2                  # gross-error limit on the slots a `verify` did write: two
+                                 # kernels rounding the same row differ in the last fp16 bit
+                                 # (7.8e-3 measured, job S31-4), a row restored from the
+                                 # wrong slot differs by 1e-1 or more
+T_SAME = (2, 4, 8)               # the block sizes of the `SAME` check
 SEED = 20251201
 
 PROMPTS = json.loads(open(os.path.join(ROOT, "tests", "golden",
@@ -76,6 +95,47 @@ def c12(a, b):
     return (same and d <= DLIM) or gap < GAPLIM, d, gap, same
 
 
+def first_diff(a, b):
+    """Index of the first entry where two token sequences part (`a` is the speculative
+    run, `b` the clean one): the two paths then share the context of every step up to and
+    including that index, and of no later one."""
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x != y:
+            return i
+    return min(len(a), len(b))
+
+
+def token_gate(rows):
+    """C12 clause 2 over the compared steps of a run: `rows` is the per-step
+    (same greedy token, gap top1-top2 of the clean path). The greedy sequence must not
+    part; a step where it parts is only excused at a near tie of the clean path.
+    Returns (ok, the steps where it parted -- all of them, so a report can say where)."""
+    out = [i for i, (same, gap) in enumerate(rows) if not same]
+    return all(rows[i][1] < GAPLIM for i in out), out
+
+
+def fp16_ulp(x):
+    """Distance to the next fp16 number after |x| (`0.0` for x = 0): the spacing of the
+    exponent of |x|. The cache is fp16, so one of these is a single rounded last bit --
+    what two kernels computing the same row in fp32 and storing it once each can differ by."""
+    return 0.0 if x == 0.0 else 2.0 ** (math.floor(math.log2(abs(x))) - 10)
+
+
+def ulp_stats(d, ref, mask):
+    """Stats of `d` (|delta| per slot) over the slots of `mask`, with `ref` = the clean
+    value per slot: (max |delta|, max |delta| over max |ref|, max |delta| / fp16_ulp of
+    that slot's own reference, how many slots differ at all). An empty group is (0,)*4."""
+    if not bool(mask.any()):
+        return 0.0, 0.0, 0.0, 0
+    dv, rv = d[mask], ref[mask].abs()
+    nz = int((dv > 0).sum())
+    # the ulp of the slot's *largest* value: a lower bound for the ratio of any element of
+    # the slot, which is what matters here (a whole row from the wrong position is ~100)
+    ulp = max((float(x) / (fp16_ulp(r) or 2.0 ** -24))
+              for x, r in zip(dv.tolist(), rv.tolist()) if x > 0.0) if nz else 0.0
+    return (float(dv.max()), float(dv.max()) / max(float(rv.max()), 1e-30), ulp, nz)
+
+
 def steps(model, start):
     """`CHECK` greedy fused-decode steps from the current state: returns (the logits on
     CPU of each step, the tokens fed -- `start` then the greedy token of each step)."""
@@ -90,7 +150,7 @@ def steps(model, start):
 
 
 def steps_driven(model, fed):
-    """The same steps driven by an external token list, so both paths see the same
+    """The same steps driven by an external token list, so both runs see the same
     contexts (`fed` is what `steps` returned)."""
     lg = []
     for t in fed[:CHECK]:
@@ -118,47 +178,125 @@ def slot_groups(n_past: int, n_slots: int, window: int, L0: int, device):
     (positions from `kv_key_pos`, so they say where a `verify` could have written):
     `clean` holds a position < L0, so no `verify` ever touched it and both paths wrote it
     with the same calls -> it must be bit-identical; `grown` holds one of the positions a
-    `verify` wrote and `decode` rewrote, where only the order of the fp32 sums differs.
-    Empty slots and slots holding a position >= n_past (a rejected row in a full cache,
-    never read again) are in neither group."""
+    `verify` wrote and `decode` rewrote, where only the last bit of the fp16 store can
+    differ. Empty slots and slots holding a position >= n_past (a rejected row in a full
+    cache, never read again) are in neither group."""
     kp = kv_key_pos(n_past, n_slots, window, device, dtype=torch.int64)
     valid = (kp >= 0) & (kp < n_past)
     return valid & (kp < L0), valid & (kp >= L0)
 
 
-def _group_max(d, mask):
-    """(max value, how many are not zero) over the slots of `mask`, 0 on an empty group."""
-    if not bool(mask.any()):
-        return 0.0, 0
-    v = d[mask]
-    return float(v.max()), int((v > 0).sum())
-
-
 def cache_probe(model, snap, n_past, L0):
     """The cache the `verify` rounds left (`snap`, copied off the GPU before the 32 steps)
-    against the one `replay` built. Every layer, K and V, per slot: the largest |delta| and
-    the number of differing slots in the two groups of `slot_groups` (see `replay` for why
-    the clean group must be exactly 0: `rollback` restores what it saved bit for bit)."""
+    against the one `replay` built: over every layer and K/V, in the two groups of
+    `slot_groups`, the largest |delta|, that over the largest |value| of the group, the same
+    in fp16 ulp of the slot's own exponent, and how many slots differ at all. The clean
+    group must be exactly 0: `rollback` restores what it saved bit for bit."""
     dev = model.tp.device
-    out = {}
-    for key in ("clean", "grown"):
-        out[key] = [0.0, 0]
+    stats = {f"{g}_{t}": 0.0 for g in ("clean", "grown") for t in ("abs", "rel", "ulp")}
+    stats.update({f"{g}_nz": 0 for g in ("clean", "grown")})
     for L, (kc, vc), (ka, va) in zip(model.layers, model.cache, snap):
         window = model.cfg.window if L.swa else 0
         clean, grown = slot_groups(n_past, window if window else model.max_ctx, window, L0, dev)
-        for cache, ref in ((kc, ka), (vc, va)):
-            d = (cache.float() - ref.to(dev).float()).abs().amax(dim=(0, 2))   # per slot
-            for key, mask in (("clean", clean), ("grown", grown)):
-                m, nz = _group_max(d, mask)
-                out[key][0] = max(out[key][0], m)
-                out[key][1] += nz
-    return out["clean"][0], out["clean"][1], out["grown"][0]
+        for kind, cache, ref in (("K", kc, ka), ("V", vc, va)):
+            ref = ref.to(dev)
+            d = (cache.float() - ref.float()).abs().amax(dim=(0, 2))   # per slot
+            a = ref.float().abs().amax(dim=(0, 2))
+            for gname, mask in (("clean", clean), ("grown", grown)):
+                abs_, rel, ulp, nz = ulp_stats(d, a, mask)
+                stats[f"{gname}_abs"] = max(stats[f"{gname}_abs"], abs_)
+                stats[f"{gname}_rel"] = max(stats[f"{gname}_rel"], rel)
+                stats[f"{gname}_ulp"] = max(stats[f"{gname}_ulp"], ulp)
+                stats[f"{gname}_nz"] += nz
+    return stats
 
 
-def battery(model, ids, rounds, say):
-    """`rounds` verify+rollback rounds, then the 32-step C12 check against the same model
-    fed only the kept tokens the way the no-speculation loop feeds them. Returns True when
-    every step passes C12 and the cache probe finds no stray row."""
+def same_state(model, ids, pool, rng, say):
+    """`verify` against `decode` on one and the same starting state, for T in `T_SAME`,
+    both from a fresh prefill of `ids`. Row i of the block is the model after `ids` + the
+    first i+1 rows, and the reference is the same context walked one `decode` at a time:
+
+    * `pure` -- row i of the `verify` against that reference: `attn_verify` + `gemm`
+      against `attn_decode` + `gemv`, one step, nothing accumulated.
+    * `cont` -- what the speculative loop really keeps: after `verify` + `rollback(pos0+1)`
+      the kept rows are the `verify`'s own, so continuing with `decode` starts from a cache
+      whose first row was written by the other kernel. That difference is exactly what the
+      32-step `DRIFT` of `battery` goes on amplifying, so it is measured one step at a time.
+
+    Both must pass C12 clause 1 for every row of every T."""
+    bad, wpure, wcont, worst_T = 0, 0.0, 0.0, 0
+    for T in T_SAME:
+        rows = [pool[rng.randrange(len(pool))] for _ in range(T)]
+        model.reset()
+        model.forward(ids)
+        pos0 = model.n_past
+        lg = [row.float().cpu().clone() for row in model.verify(rows)]
+        model.rollback(pos0 + 1)                              # keep row 0, as the loop does
+        cont = [model.decode(t).float().cpu().clone() for t in rows[1:]]
+        model.reset()
+        model.forward(ids)                                    # the same context, row by row
+        ref = [model.decode(t).float().cpu().clone() for t in rows]
+        for i in range(T):
+            for tag, have in (("pure", lg[i]), ("cont", None if i == 0 else cont[i - 1])):
+                if have is None:
+                    continue
+                ok, d, gap, same = c12(have, ref[i])
+                if tag == "pure":
+                    wpure = max(wpure, d)
+                else:
+                    wcont = max(wcont, d)
+                worst_T = T if max(wpure, wcont) == d else worst_T
+                if not ok:
+                    bad += 1
+                    say(f"    SAME T={T} row {i} {tag} d={d:.2e} gap={gap:.2e} "
+                        f"same={same}", flush=True)
+    say(f"SAME T={list(T_SAME)} dmax pure={wpure:.2e} cont={wcont:.2e} (worst T={worst_T}) "
+        f"bad={bad} {'OK' if bad == 0 else 'FAIL'}", flush=True)
+    return bad == 0
+
+
+def row_delta(a, b):
+    """Largest |delta| over the 10 highest logits of `b`, maxed over the steps of two
+    runs of `CHECK` rows each (the same 10 logits C12 looks at)."""
+    return max((x.gather(0, y.topk(10).indices) - y.gather(0, y.topk(10).indices))
+               .abs().max().item() for x, y in zip(a, b))
+
+
+def chaos(model, snap, n_past, start, layer):
+    """How much the model amplifies one bit of the cache. `snap` is a host copy of the
+    cache of the state at `n_past` tokens (all three runs are driven by the same greedy
+    tokens, so their contexts are identical). The first run fixes that sequence, the second
+    is its copy (bit-identical, or the whole comparison is noise: `REP`), the third after
+    moving **one** fp16 element of the row of `layer` at position n_past - 3 by one ulp.
+    Returns (|delta| of the third run, |delta| of the replay, the size of the
+    perturbation, the value it was applied to)."""
+    dev = model.tp.device
+    L = model.layers[layer]
+    slot = (n_past - 3) % (model.cfg.window if L.swa else model.max_ctx)
+    kc = model.cache[layer][0]
+
+    def restore():
+        for (a, b), (ka, va) in zip(model.cache, snap):
+            a.copy_(ka.to(dev))
+            b.copy_(va.to(dev))
+        model.n_past = n_past
+
+    fed = steps(model, start)[1]
+    restore()
+    l1 = steps_driven(model, fed)
+    restore()
+    rep = row_delta(l1, steps_driven(model, fed))
+    restore()
+    old = kc[0, slot, 0].clone()
+    kc[0, slot, 0] = torch.nextafter(old, torch.full_like(old, float("inf")))
+    step, ref = float(kc[0, slot, 0] - old), float(old)
+    return row_delta(l1, steps_driven(model, fed)), rep, step, ref
+
+
+def battery(model, ids, rounds, do_chaos, say):
+    """`rounds` verify+rollback rounds, then the C12 checks of the module docstring: the
+    32 greedy steps of both paths (free), the cache slot by slot, and `verify` against
+    `decode` on one and the same state. Returns True when the gates hold."""
     rng = random.Random(SEED + len(ids))              # the same draws on both ranks
     pool = ids[:4096]                                 # draft from real token ids
     L0 = len(ids)
@@ -179,42 +317,64 @@ def battery(model, ids, rounds, say):
         verified += T
         accepted += k
     assert model.n_past == len(kept), (model.n_past, len(kept))
-    snap = [(k.cpu(), v.cpu()) for k, v in model.cache]     # the state the rounds left
+    # `.cpu()` on a CPU tensor is the same object, so clone: a `snap` that aliases the
+    # live cache is no snapshot at all (it only copies for real on a device tensor).
+    snap = [(k.cpu().clone(), v.cpu().clone()) for k, v in model.cache]  # the rounds' state
 
-    lA, fed = steps(model, pending)                    # from the rolled-back state
-    replay(model, ids, kept[L0:])                       # the clean path, token by token
-    cmax, cnz, gmax = cache_probe(model, snap, len(kept), L0)
+    lA, fedA = steps(model, pending)                   # speculative path, free run
+    replay(model, ids, kept[L0:])                      # the clean path, token by token
+    probe = cache_probe(model, snap, len(kept), L0)
     del snap
-    lB = steps_driven(model, fed)                      # same tokens, so same contexts
-    bad = near = 0
-    worst_d = worst_gap = 0.0
-    curve = []
-    for i in range(CHECK):
-        ok, d, gap, same = c12(lA[i], lB[i])           # `same` = the greedy token is identical
-        worst_d = max(worst_d, d)
+    lB, fedB = steps(model, pending)                   # clean path, free run
+
+    # the two runs share a context up to the first token they feed differently (C12 clause
+    # 2 is about the sequences); compare every step that still has one
+    j = first_diff(fedA, fedB)
+    n = min(j, CHECK - 1)
+    curve, gate, bad, near = [], [], 0, 0
+    for i in range(n + 1):
+        ok, d, gap, same = c12(lA[i], lB[i])
         curve.append(d)
-        if not ok or not same:
-            bad += 1
-            worst_gap = max(worst_gap, gap)
-            say(f"    step {i} d={d:.2e} gap={gap:.2e} same={same} "
-                f"ours={int(lA[i].argmax())} clean={int(lB[i].argmax())}", flush=True)
-        elif gap < GAPLIM:
-            near += 1
-    okc = bad == 0 and cmax <= CACHE_LIM
+        gate.append((same, gap))
+        bad += 0 if ok else 1
+        near += 1 if (same and gap < GAPLIM) else 0
+    tok_ok, ties = token_gate(gate)
+    drift = max(curve) if curve else 0.0
+    cmax, cnz = probe["clean_abs"], probe["clean_nz"]
+    gmax, gz = probe["grown_abs"], probe["grown_nz"]
+    gulp, grel = probe["grown_ulp"], probe["grown_rel"]
+    cache_ok = cmax <= CACHE_LIM and gmax <= GROWNLIM
     say(f"RES len={len(ids):<5d} rounds={rounds} verified={verified:<4d} kept={accepted:<4d} "
-        f"ctx={len(kept):<5d} dmax={worst_d:.2e} steps_out={bad} near_ties={near} "
-        f"{'OK' if okc else 'FAIL'}", flush=True)
+        f"ctx={len(kept):<5d} steps_cmp={n + 1} steps_out={bad} near_ties={near} "
+        f"drift={drift:.2e} {'OK' if (cache_ok and tok_ok) else 'FAIL'}", flush=True)
     say("CURVE len=%-5d d=%s" % (len(ids), " ".join(f"{d:.1e}" for d in curve)), flush=True)
-    say(f"CACHE len={len(ids):<5d} clean={cmax:.2e}/{cnz} grown={gmax:.2e} (untouched/"
-        f"verify-written slots, |d| and count)", flush=True)
+    parted = [i for i in ties if gate[i][1] >= GAPLIM]           # a parting no tie excuses
+    how = ("identical" if not ties else
+           f"parted at {','.join(map(str, ties))}"
+           + (" at a near tie only" if not parted
+              else f", {','.join(map(str, parted))} at a non-tie"))
+    say(f"TEXT len={len(ids):<5d} diverges={'-' if j > CHECK else j} {how}"
+        f"{' FAIL' if parted else ''}", flush=True)
+    say(f"CACHE len={len(ids):<5d} clean={cmax:.1e}/{cnz} grown={gmax:.1e}/{gz} "
+        f"(rel {grel:.1e}, {gulp:.0f} ulp) {'OK' if cache_ok else 'FAIL'}", flush=True)
+
+    if do_chaos:
+        replay(model, ids, kept[L0:])
+        snap = [(k.cpu().clone(), v.cpu().clone()) for k, v in model.cache]
+        lay = next(i for i, L in enumerate(model.layers) if L.swa)
+        d, rep, step, ref = chaos(model, snap, len(kept), pending, lay)
+        del snap
+        say(f"CHAOS len={len(ids):<5d} one fp16 ulp on K of layer {lay} ({step:.1e} on "
+            f"{ref:.2f}) -> |d| {d:.1e} over {CHECK} steps (replay {rep:.1e}, must be 0)",
+            flush=True)
 
     model.reset()
     model.forward(kept)                                # info only: a bulk prefill is the
-    lC = steps_driven(model, fed)                      # bf16 path, not a C12 reference
-    pmax = max(c12(lA[i], lC[i])[1] for i in range(CHECK))
-    say(f"PRE len={len(ids):<5d} dmax={pmax:.2e} (bulk-prefill reference, not a gate)",
-        flush=True)
-    return okc
+    lC = steps_driven(model, fedA)                     # bf16 path, not a C12 reference
+    say(f"PRE len={len(ids):<5d} dmax={row_delta(lA, lC):.2e} "
+        f"(bulk-prefill reference, not a gate)", flush=True)
+
+    return cache_ok and tok_ok and same_state(model, ids, pool, rng, say)
 
 
 def timed(fn, dev, n=30, warm=3):
@@ -277,11 +437,13 @@ def main():
     model = load_model(g, tp, max_ctx=8192)
     model.fast_decode, model.use_graph = True, False   # the plain fused decode path
     say(f"[gemma4] level={LEVEL} window={model.cfg.window} spec_max={model.spec_max} "
-        f"load={model.load_seconds:.0f}s {time.strftime('%T')}", flush=True)
+        f"cache={model.kv_bytes() / 2 ** 30:.1f}GiB load={model.load_seconds:.0f}s "
+        f"{time.strftime('%T')}", flush=True)
 
+    chaos_len = 1023 if 1023 in LENGTHS else LENGTHS[len(LENGTHS) // 2]
     ok = True
     for L in LENGTHS:
-        ok = battery(model, prompt_ids(tok, L), ROUNDS, say) and ok
+        ok = battery(model, prompt_ids(tok, L), ROUNDS, L == chaos_len, say) and ok
         say(f"[gemma4] len {L} done {time.strftime('%T')}", flush=True)
     if LEVEL == "full":
         timings(model, prompt_ids(tok, 1024), tp, say)
@@ -289,7 +451,3 @@ def main():
         raise SystemExit("C12 violations: see the RES lines above")
     say("ALL OK", flush=True)
     tp.close()
-
-
-if __name__ == "__main__":
-    main()

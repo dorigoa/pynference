@@ -33,5 +33,13 @@ def test_gemma_verify_rollback():
         cwd=ROOT, capture_output=True, text=True, timeout=5400,
         env={**os.environ, "GEMMA_GGUF": MODEL})
     out = r.stdout + "\n" + r.stderr
+    # the level_zero/CCL backend of this machine dies on a collective now and then (jobs
+    # S31-2 and S31-4 both lost the battery to it inside the first minute, at the first
+    # all_gather). Say so, rather than report a C12 red for a crash that never measured
+    # anything: the job retries it, and a red here then means "rerun", not "verify is wrong".
+    if r.returncode != 0 and ("UR_RESULT_ERROR_OUT_OF_RESOURCES" in out
+                             or "onecclAllGather] caught std::exception" in out):
+        pytest.fail("oneCCL/level_zero failed a collective (OUT_OF_RESOURCES): the backend, "
+                    "not verify/rollback -- rerun the battery (nothing was measured)")
     assert "RES len=" in out, out[-6000:]
     assert "ALL OK" in out and r.returncode == 0, out[-6000:]
