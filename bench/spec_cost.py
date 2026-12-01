@@ -71,7 +71,7 @@ def bench_gemm(it: int = 30):
     compact BEST/default summary. `call` is the incumbent the verify path would
     use instead: `__call__` with M > 1 (dequantize to bf16 + oneDNN matmul).
     """
-    from pynference.quant.q8_0 import QLinear
+    from pynference.quant.q8_0 import QLinear, _gemm_config
 
     dev = torch.device("xpu", 0)
     torch.manual_seed(0)
@@ -92,7 +92,8 @@ def bench_gemm(it: int = 30):
         for m in GEMM_MS:
             xm = torch.randn(m, k, device=dev)
             dt = _timeit(lambda: lin(xm), it, dev, warm=1)   # dequant + matmul
-            print(f"call  {n:6d}x{k:5d} M={m}  dequant+matmul : {dt * 1e6:8.1f} us"
+            path = "gemv (M == 1)   " if m == 1 else "dequant+matmul"
+            print(f"call  {n:6d}x{k:5d} M={m}  {path} : {dt * 1e6:8.1f} us"
                   f"  {nb / dt / 1e9:6.1f} GB/s  x{dt / dt1:5.2f}", flush=True)
             cfgs = list(dict.fromkeys(
                 [tuple(_gemm_config(m, n, k))]

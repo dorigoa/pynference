@@ -128,7 +128,9 @@ def _q8_gemm(W, S, X, Y, N, K, M: tl.constexpr,
             if m < M:
                 if THREE_D:
                     xm = tl.load(X + m * K + rk3, mask=rk3 < K, other=0.0)
-                    t = tl.sum(ws * xm[None, :, :], axis=2)
+                    # (BLOCK_N, NB, 32) -> (BLOCK_N, NB) -> (BLOCK_N,): the
+                    # second sum is what makes `t` an accumulator, not a tile.
+                    t = tl.sum(tl.sum(ws * xm[None, :, :], axis=2), axis=1)
                 else:
                     xm = tl.load(X + m * K + rk, mask=km, other=0.0)
                     t = tl.sum(ws * xm[None, :], axis=1)
