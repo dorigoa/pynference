@@ -201,7 +201,8 @@ def generate(model, tok, dev, max_tokens, out_path, write, tag):
         top, cnt = Counter(gen).most_common(1)[0]
         recs.append({"name": p["name"], "n_prompt": len(ids),
                      "all_finite": finite, "top1": top,
-                     "top1_frac": round(cnt / len(gen), 4), "gen": gen})
+                     "top1_frac": round(cnt / len(gen), 4),
+                     "prompt": ids, "gen": gen})   # the drafter sees the prompt too
         if write:
             print(f"[{tag}] {p['name']:<11s}: prompt {len(ids):4d} tok, finite {finite},"
                   f" top1 x{cnt:3d}/{len(gen)} ({cnt / len(gen):5.1%})", flush=True)
