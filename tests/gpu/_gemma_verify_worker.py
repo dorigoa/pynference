@@ -1,0 +1,210 @@
+"""S31 step 4 worker: `Gemma4.verify` + `rollback` with the real Gemma-4-31B
+weights, on 2 GPUs (TP, under torchrun). Launched by tests/gpu/test_gemma_verify.py.
+
+For each prompt length (5, 500, 1000, 1020, 1023, 1024, 1500: the 1024-slot ring
+crossed from both sides) the model runs 20 rounds of `verify` with a random
+T in 2..8 and `rollback` to a random point, then the logits of the 32 greedy
+steps taken from the rolled-back state are compared (C12) with the same 32 steps
+on a model that only ever received the kept tokens. Last, the cost of one
+`verify` (and of its `rollback`) against a decode step: c(T), the S31 target
+c(4) <= 1.6.
+
+Both ranks take every decision from one seeded `random.Random` and from the
+`all_gather`ed logits, so they can never disagree about a collective (3.4).
+
+GEMMA_VERIFY_LEVEL=short trims the battery to one length and 3 rounds, and drops
+the timings: that is what the whole `pytest tests/gpu` suite runs, the job itself
+runs `full` first. Run only inside a GPU job (2.4).
+"""
+import json
+import os
+import random
+import sys
+import time
+
+import torch
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, ROOT)
+
+from pynference.gguf import GGUFFile                      # noqa: E402
+from pynference.models import load_model                  # noqa: E402
+from pynference.parallel import TP                        # noqa: E402
+from pynference.tokenizer import chat_prompt, load_tokenizer  # noqa: E402
+
+MODEL = os.environ.get("GEMMA_GGUF", "/nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf")
+LEVEL = os.environ.get("GEMMA_VERIFY_LEVEL", "full")
+LENGTHS = [5, 500, 1000, 1020, 1023, 1024, 1500] if LEVEL == "full" else [1023]
+ROUNDS = 20 if LEVEL == "full" else 3
+CHECK = 32                       # steps compared after every rollback (C12: 32 passi)
+DLIM, GAPLIM = 2e-2, 5e-2        # C12 limits
+SEED = 20251201
+
+PROMPTS = json.loads(open(os.path.join(ROOT, "tests", "golden",
+                                       "spec_prompts.json"), encoding="utf-8").read())
+
+
+def prompt_text():
+    """The 6 C15 prompts as one text, chat prompts in their chat form (the same way
+    `bench/spec_cost.py` renders them, through `chat_prompt`)."""
+    return " ".join(chat_prompt(p["messages"]) if "messages" in p else p["text"]
+                    for p in PROMPTS)
+
+
+def prompt_ids(tok, n):
+    """n token ids of real text. `encode` puts a BOS at the front, so a repeated block
+    replays one in the middle: harmless here, what matters is that the ids are real text
+    and that the lengths cross the 1024-slot ring from both sides."""
+    base = tok.encode(prompt_text())
+    return (base * (n // len(base) + 1))[:n]
+
+
+def c12(a, b):
+    """C12 between two logit rows: (ok, delta on the 10 highest of b, gap top1-top2 of b,
+    same greedy token)."""
+    top = b.topk(10).indices
+    d = (a.gather(0, top) - b.gather(0, top)).abs().max().item()
+    v = b.topk(2).values
+    gap = (v[0] - v[1]).item()
+    same = int(a.argmax()) == int(b.argmax())
+    return (same and d <= DLIM) or gap < GAPLIM, d, gap, same
+
+
+def steps(model, start):
+    """`CHECK` greedy fused-decode steps from the current state: returns (the logits on
+    CPU of each step, the tokens fed -- `start` then the greedy token of each step)."""
+    t, lg, fed = start, [], []
+    for _ in range(CHECK):
+        out = model.decode(t)
+        lg.append(out.float().cpu().clone())      # the head output is a reused buffer: clone
+        fed.append(t)
+        t = int(out.argmax())
+    fed.append(t)
+    return lg, fed
+
+
+def steps_driven(model, fed):
+    """The same steps driven by an external token list, so both paths see the same
+    contexts (`fed` is what `steps` returned)."""
+    lg = []
+    for t in fed[:CHECK]:
+        lg.append(model.decode(t).float().cpu().clone())
+    return lg
+
+
+def battery(model, ids, rounds, say):
+    """`rounds` verify+rollback rounds, then the 32-step C12 check against a model that
+    only received the kept tokens. Returns True when every step passes C12."""
+    rng = random.Random(SEED + len(ids))              # the same draws on both ranks
+    pool = ids[:4096]                                 # draft from real token ids
+    model.reset()
+    pending = int(model.forward(ids).argmax())         # prefill, next token of the prompt
+    kept = list(ids)                                  # what a clean model received
+    verified = accepted = 0
+    for _ in range(rounds):
+        T = rng.randint(2, 8)
+        pos0 = model.n_past
+        assert pos0 == len(kept), (pos0, len(kept))
+        rows = [pending] + [pool[rng.randrange(len(pool))] for _ in range(T - 1)]
+        lg = model.verify(rows)
+        k = rng.randint(1, T)                          # how many of the rows the loop keeps
+        pending = int(lg[k - 1].argmax())
+        model.rollback(pos0 + k)
+        kept.extend(rows[:k])
+        verified += T
+        accepted += k
+    assert model.n_past == len(kept), (model.n_past, len(kept))
+
+    lA, fed = steps(model, pending)                    # from the rolled-back state
+    model.reset()
+    model.forward(kept)                                # the clean path: kept tokens only
+    lB = steps_driven(model, fed)                      # same tokens, so same contexts
+    bad = near = 0
+    worst_d = worst_gap = 0.0
+    for i in range(CHECK):
+        ok, d, gap, same = c12(lA[i], lB[i])           # `same` = the greedy token is identical
+        worst_d = max(worst_d, d)
+        if not ok or not same:
+            bad += 1
+            worst_gap = max(worst_gap, gap)
+            say(f"    step {i} d={d:.2e} gap={gap:.2e} same={same} "
+                f"ours={int(lA[i].argmax())} clean={int(lB[i].argmax())}", flush=True)
+        elif gap < GAPLIM:
+            near += 1
+    say(f"RES len={len(ids):<5d} rounds={rounds} verified={verified:<4d} kept={accepted:<4d} "
+        f"ctx={model.n_past:<5d} dmax={worst_d:.2e} steps_out={bad} near_ties={near} "
+        f"{'OK' if bad == 0 else 'FAIL'}", flush=True)
+    return bad == 0
+
+
+def timed(fn, dev, n=30, warm=3):
+    """Seconds per call, after a warm-up (kernel compile, autotune)."""
+    for _ in range(warm):
+        fn()
+    torch.xpu.synchronize(dev)
+    t = time.perf_counter()
+    for _ in range(n):
+        fn()
+    torch.xpu.synchronize(dev)
+    return (time.perf_counter() - t) / n
+
+
+def timings(model, ids, tp, say):
+    """One `verify` (with its `rollback`) against one decode step: c(T), target c(4) <= 1.6.
+    Every round rolls back to the same state, so all the calls see the same context."""
+    dev = tp.device
+    model.reset()
+    model.forward(ids[:512])
+    dt_dec = timed(lambda: model.decode(1000), dev)
+    say(f"TIME decode  : {dt_dec * 1e3:6.2f} ms/step", flush=True)
+    for T in (2, 4, 8):
+        model.reset()
+        model.forward(ids[:512])
+        rows = list(range(1000, 1000 + T))            # any ids: the cost is weights + KV
+
+        def step(rows=rows):
+            pos0 = model.n_past
+            model.verify(rows)
+            model.rollback(pos0 + 1)
+
+        timed(step, dev, n=3)                          # warm-up only
+        v, r = [], []
+        for _ in range(30):
+            pos0 = model.n_past
+            t0 = time.perf_counter()
+            model.verify(rows)
+            torch.xpu.synchronize(dev)
+            t1 = time.perf_counter()
+            model.rollback(pos0 + 1)
+            torch.xpu.synchronize(dev)
+            v.append(t1 - t0)
+            r.append(time.perf_counter() - t1)
+        dt_v, dt_r = sum(v) / len(v), sum(r) / len(r)
+        say(f"TIME T={T:<2d}     : verify {dt_v * 1e3:6.2f} ms + rollback {dt_r * 1e3:5.2f} ms"
+            f"   c({T}) = {dt_v / dt_dec:4.2f}", flush=True)
+
+
+def main():
+    tp = TP()
+    say = (lambda *a, **k: None) if not tp.is_main else print
+    g = GGUFFile(MODEL)
+    tok = load_tokenizer(g)
+    model = load_model(g, tp, max_ctx=8192)
+    model.fast_decode, model.use_graph = True, False   # the plain fused decode path
+    say(f"[gemma4] level={LEVEL} window={model.cfg.window} spec_max={model.spec_max} "
+        f"load={model.load_seconds:.0f}s {time.strftime('%T')}", flush=True)
+
+    ok = True
+    for L in LENGTHS:
+        ok = battery(model, prompt_ids(tok, L), ROUNDS, say) and ok
+        say(f"[gemma4] len {L} done {time.strftime('%T')}", flush=True)
+    if LEVEL == "full":
+        timings(model, prompt_ids(tok, 1024), tp, say)
+    if not ok:
+        raise SystemExit("C12 violations: see the RES lines above")
+    say("ALL OK", flush=True)
+    tp.close()
+
+
+if __name__ == "__main__":
+    main()
