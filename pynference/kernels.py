@@ -15,6 +15,15 @@ def _np2(n: int) -> int:
     return triton.next_power_of_2(n)
 
 
+def _is32(v, dev) -> torch.Tensor:
+    """A 1-element int32 device tensor: kernels read positions/lengths from memory
+    (device tensors keep a step capturable as a graph); a Python int is accepted for
+    tests and one-off calls, where the copy does not matter."""
+    if torch.is_tensor(v):
+        return v if v.dtype == torch.int32 else v.to(torch.int32)
+    return torch.tensor([v], dtype=torch.int32, device=dev)
+
+
 # ---------------------------------------------------------------- RMSNorm
 @triton.jit
 def _rmsnorm_k(X, W, Y, N, stride_x, stride_y, eps, HAS_W: tl.constexpr, BLOCK: tl.constexpr):
@@ -375,6 +384,129 @@ def attn_decode(q: torch.Tensor, k_cache: torch.Tensor, v_cache: torch.Tensor, n
                            BLOCK_SP=max(_np2(n_split), 2), BLOCK_D=_np2(D), num_warps=4,
                            HAS_SINK=sinks is not None)
     return out
+
+
+# ---------------------------------------------------------------- verify attention (T queries, S31)
+@triton.jit
+def _attn_verify_k(Q, KC, VC, KN, VN, KPOS, POS0, NLEN, PM, PL, PO,
+                   T, HQ, HKV, S, D, G, WND, SPLIT,
+                   BLOCK_S: tl.constexpr, BLOCK_D: tl.constexpr, BLOCK_T: tl.constexpr,
+                   HAS_W: tl.constexpr):
+    """T query rows against a read-only KV cache plus the T new rows (speculative
+    verify): one program per ([row, head] pair, split of the slots). Q [T,Hq,D],
+    caches [Hkv,S,D], new rows [T,Hkv,D]. Row i sits at position POS0+i; slot s
+    holds position KPOS[s] (-1 = empty) and is visible when POS0+i-KPOS[s] is in
+    [0, WND) (HAS_W: sliding window, else every written slot). The T new rows are
+    added by split 0 only, so every key is counted exactly once. Scale 1.0."""
+    pid = tl.program_id(0)
+    sp = tl.program_id(1)
+    nsp = tl.num_programs(1)
+    i = pid // HQ
+    hq = pid % HQ
+    hk = hq // G
+    d = tl.arange(0, BLOCK_D)
+    dm = d < D
+    q = tl.load(Q + pid * D + d, mask=dm, other=0.0).to(tl.float32)
+    pos = tl.load(POS0) + i
+    n = tl.load(NLEN)
+    start = sp * SPLIT
+    end = tl.minimum(start + SPLIT, n)
+    m_i = tl.max(tl.full((BLOCK_S,), -float("inf"), tl.float32), 0)
+    l_i = tl.sum(tl.zeros((BLOCK_S,), dtype=tl.float32), 0)
+    acc = tl.zeros((BLOCK_D,), dtype=tl.float32)
+    kb = KC + hk * S * D
+    vb = VC + hk * S * D
+    for s0 in range(start, end, BLOCK_S):
+        s = s0 + tl.arange(0, BLOCK_S)
+        sm = s < end
+        kp = tl.load(KPOS + s, mask=sm, other=-1)
+        vis = sm & (kp >= 0) & (pos >= kp)
+        if HAS_W:
+            vis = vis & (pos - kp < WND)
+        k = tl.load(kb + s[:, None] * D + d[None, :], mask=sm[:, None] & dm[None, :], other=0.0).to(tl.float32)
+        sc = tl.sum(k * q[None, :], axis=1)
+        sc = tl.where(vis, sc, -float("inf"))
+        m_new = tl.maximum(m_i, tl.max(sc, 0))
+        alpha = tl.where(m_new > -float("inf"), tl.exp(m_i - m_new), 0.0)
+        p = tl.where(vis, tl.exp(sc - m_new), 0.0)
+        v = tl.load(vb + s[:, None] * D + d[None, :], mask=sm[:, None] & dm[None, :], other=0.0).to(tl.float32)
+        acc = acc * alpha + tl.sum(p[:, None] * v, axis=0)
+        l_i = l_i * alpha + tl.sum(p, 0)
+        m_i = m_new
+    if sp == 0:                    # the new rows: row i' is visible to row i when i' <= i
+        ip = tl.arange(0, BLOCK_T)
+        visn = (ip <= i) & (ip < T)
+        if HAS_W:
+            visn = visn & (i - ip < WND)
+        off = (ip[:, None] * HKV + hk) * D + d[None, :]
+        msk = visn[:, None] & dm[None, :]
+        k = tl.load(KN + off, mask=msk, other=0.0).to(tl.float32)
+        sc = tl.sum(k * q[None, :], axis=1)
+        sc = tl.where(visn, sc, -float("inf"))
+        m_new = tl.maximum(m_i, tl.max(sc, 0))
+        alpha = tl.where(m_new > -float("inf"), tl.exp(m_i - m_new), 0.0)
+        p = tl.where(visn, tl.exp(sc - m_new), 0.0)
+        v = tl.load(VN + off, mask=msk, other=0.0).to(tl.float32)
+        acc = acc * alpha + tl.sum(p[:, None] * v, axis=0)
+        l_i = l_i * alpha + tl.sum(p, 0)
+        m_i = m_new
+    idx = pid * nsp + sp
+    tl.store(PM + idx, m_i)
+    tl.store(PL + idx, l_i)
+    tl.store(PO + idx * D + d, acc, mask=dm)
+
+
+def kv_key_pos(n_past: int, n_slots: int, window: int, device,
+               dtype: torch.dtype = torch.int32) -> torch.Tensor:
+    """Position held by each of the `n_slots` KV slots after `n_past` tokens
+    (-1 = never written): slot j of a sliding layer (ring of `window` slots,
+    position p in slot p % window) holds the latest written position == j
+    (mod window); a full layer has slot j = position j.
+
+    A layer passes `n_slots` == `window` for a ring and `window` == 0 with
+    `n_slots` == max_ctx for a full cache.
+
+    This is the truth about the cache only as long as the cache holds exactly the
+    `n_past` tokens: the T rows a `verify` writes are the ones `attn_verify` would
+    put in the cache, so `rollback` must restore the rows it saved (3.7) — a
+    rejected row keeps sitting in a slot, and here it would be reported with the
+    position of the row it overwrote (`pos0 + i - window`), which is inside the
+    window of every later query. During the `verify` itself the rows the queries
+    are about to overwrite are therefore the OLD ones, and `pos >= key_pos` is
+    what keeps a rejected row from being read by a row that does not precede it."""
+    j = torch.arange(n_slots, device=device)
+    if window:
+        kp = (n_past - 1) - torch.remainder(n_past - 1 - j, window)
+    else:
+        kp = torch.where(j < n_past, j, j * 0 - 1)
+    return torch.where(kp >= 0, kp, j * 0 - 1).to(dtype)
+
+
+def attn_verify(q: torch.Tensor, k_cache: torch.Tensor, v_cache: torch.Tensor,
+                k_new: torch.Tensor, v_new: torch.Tensor, key_pos: torch.Tensor,
+                pos0, n_len, window: int, n_split: int, split: int,
+                out: torch.Tensor | None = None, ws=None) -> torch.Tensor:
+    """Verify T tokens: q [T, Hq, D] (row i at position pos0+i), caches [Hkv, S, D]
+    read-only, k_new/v_new [T, Hkv, D] the rows that the write would put in the cache,
+    key_pos [S] from `kv_key_pos`, pos0/n_len int32/int64 tensors [1] (position of row 0,
+    number of slots to scan), window (0 = full attention). Returns [T, Hq, D] float32."""
+    T, Hq, D = q.shape
+    Hkv, S, _ = k_cache.shape
+    dev = q.device
+    if ws is None:
+        ws = (torch.empty(T * Hq * n_split, device=dev), torch.empty(T * Hq * n_split, device=dev),
+              torch.empty(T * Hq * n_split * D, device=dev))
+    pm, pl, po = ws
+    out = torch.empty(T * Hq, D, dtype=torch.float32, device=dev) if out is None else out
+    bs = 16 if D >= 512 else 32
+    _attn_verify_k[(T * Hq, n_split)](
+        q, k_cache, v_cache, k_new, v_new, key_pos, _is32(pos0, dev), _is32(n_len, dev),
+        pm, pl, po, T, Hq, Hkv, S, D, Hq // Hkv, window, split,
+        BLOCK_S=bs, BLOCK_D=_np2(D), BLOCK_T=_np2(T), HAS_W=bool(window), num_warps=4)
+    _attn_combine_k[(T * Hq,)](pm, pl, po, q, out, n_split, D,
+                               BLOCK_SP=max(_np2(n_split), 2), BLOCK_D=_np2(D), num_warps=4,
+                               HAS_SINK=False)
+    return out.view(T, Hq, D)
 
 
 # ---------------------------------------------------------------- QSA decode attention (S25)
