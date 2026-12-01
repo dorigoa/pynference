@@ -12,6 +12,7 @@ state (and the probe must catch a row restored from the wrong slot, the case pla
 What it cannot do is *amplify*: it has no attention, so `DRIFT` and `CHAOS` measure nothing
 beyond the flow. Importing the worker needs no GPU.
 """
+import ast
 import importlib.util
 import pathlib
 import random
@@ -263,3 +264,20 @@ def test_chaos_replays_bit_for_bit_and_only_moves_one_element():
     assert d == 0.0
     assert step == w.fp16_ulp(ref) and step > 0                    # exactly one ulp was moved
     assert float(snap[0][0][0, (n_past - 3) % WINDOW, 0]) == ref   # the value is still there
+
+
+def test_the_worker_is_a_script_that_torchrun_can_run():
+    """Job S31-5 lost a whole window this way: restructuring the worker dropped the
+    `if __name__ == "__main__"` call, so `torchrun` imported the file, defined everything
+    and exited **0** after two seconds -- an empty log, and `pytest tests/gpu` red on
+    `assert "RES len="`. Importing the module (what every test here does) cannot see that,
+    so the entry point is read off the syntax tree: exactly one top-level guard on
+    `__name__ == "__main__"`, and it calls `main`."""
+    src = (ROOT / "tests" / "gpu" / "_gemma_verify_worker.py").read_text(encoding="utf-8")
+    guards = [n for n in ast.parse(src).body
+              if isinstance(n, ast.If) and isinstance(n.test, ast.Compare)
+              and isinstance(n.test.left, ast.Name) and n.test.left.id == "__name__"]
+    assert len(guards) == 1, "the worker needs one top-level __main__ guard"
+    called = {n.func.id for n in ast.walk(guards[0])
+              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert "main" in called, "the __main__ guard must call main()"

@@ -432,6 +432,7 @@ def main():
     tensor cannot be written in place outside the mode (the S31-2 job failure)."""
     tp = TP()
     say = (lambda *a, **k: None) if not tp.is_main else print
+    say(f"[gemma4] ranks up, loading {MODEL} {time.strftime('%T')}", flush=True)
     g = GGUFFile(MODEL)
     tok = load_tokenizer(g)
     model = load_model(g, tp, max_ctx=8192)
@@ -451,3 +452,7 @@ def main():
         raise SystemExit("C12 violations: see the RES lines above")
     say("ALL OK", flush=True)
     tp.close()
+
+
+if __name__ == "__main__":
+    main()

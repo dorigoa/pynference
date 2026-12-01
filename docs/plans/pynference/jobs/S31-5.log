@@ -1,0 +1,34 @@
+== start 16:29:58
+== verify battery exit 0 (try 1, 16:30:01)
+W1201 16:29:59.834000 158776 torch/distributed/run.py:982] 
+W1201 16:29:59.834000 158776 torch/distributed/run.py:982] *****************************************
+W1201 16:29:59.834000 158776 torch/distributed/run.py:982] Setting OMP_NUM_THREADS environment variable for each process to be 1 in default, to avoid your system being overloaded, please further tune the variable for optimal performance in your application as needed. 
+W1201 16:29:59.834000 158776 torch/distributed/run.py:982] *****************************************
+== canary gemma4 exit 0 (16:32:12)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (16:31:47)
+== regress gemma4: ppl 16:31:47
+== ppl exit 0 (16:32:12)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 8.8s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 1 (16:36:03)
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+1 failed, 256 passed, 7 skipped, 1 warning in 229.97s (0:03:49)
+ 16:36:03 up  5:50,  3 users,  load average: 3.24, 4.81, 8.35
+total 12
+-rw-rw-r-- 1 alvise alvise  818 Dec  1 16:32 canary.log
+-rw-rw-r-- 1 alvise alvise  531 Dec  1 16:29 gemma-verify.log
+-rw-rw-r-- 1 alvise alvise 1694 Dec  1 16:36 pytest-gpu.log
+== end 16:36:03
