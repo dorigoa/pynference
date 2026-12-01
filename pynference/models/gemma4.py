@@ -107,11 +107,28 @@ def rope_table(n_rot: int, base: float, factors: np.ndarray | None, n_pos: int, 
             torch.from_numpy(np.sin(ang).astype(np.float32)).to(device))
 
 
+def spec_slots(pos: torch.Tensor, window: int) -> torch.Tensor:
+    """Cache rows the `verify` rows sitting at positions `pos` write: a sliding layer
+    keeps a ring of `window` rows (position p in slot p % window), a full one slot p."""
+    return pos % window if window else pos
+
+
+def spec_restore(pos: torch.Tensor, n: int) -> torch.Tensor:
+    """Which of the rows a `verify` wrote `rollback(n)` must put back: those at a
+    position >= n (3.7). A ring slot is read again by every later position, so a
+    rejected row must go back or a later query would read it as the position it
+    overwrote; a full cache never reads a row past n_past again, so restoring there
+    is only tidying."""
+    return pos >= n
+
+
 class _Layer:
     pass
 
 
 class Gemma4:
+    spec_max = 8        # C11: verify accepts 2..spec_max tokens
+
     def __init__(self, g: GGUFFile, tp: TP, max_ctx: int = 8192, kv_dtype=torch.float16):
         self.g, self.tp, self.cfg = g, tp, Gemma4Config.from_gguf(g)
         self.max_ctx, self.kv_dtype = max_ctx, kv_dtype
@@ -142,6 +159,7 @@ class Gemma4:
         self.use_graph = False         # capture the decode step as an XPUGraph
         self.reset()
         self._init_decode()
+        self._init_verify()
 
     # ---- loading ----
     def _f32(self, name: str) -> torch.Tensor:
@@ -213,6 +231,7 @@ class Gemma4:
         follow from n_past and stale entries are never read."""
         c, dev = self.cfg, self.tp.device
         self.n_past = 0
+        self._vmark = None          # C11: the (pos0, T) of the last verify, for rollback
         if getattr(self, "cache", None):
             return
         self.cache = []
@@ -322,6 +341,7 @@ class Gemma4:
             self.n_past += len(part)
             if all_logits:
                 outs.append(self.logits(x))
+        self.last_hidden = rms_norm(x[-1:], self.output_norm, self.cfg.eps)   # C11: [1, D]
         if all_logits:
             return torch.cat(outs)
         return self.logits(x[-1:])[0]
@@ -338,6 +358,38 @@ class Gemma4:
         self._nsp_full = triton.cdiv(self.max_ctx, self._split_full)
         self._graph = None
         self._graph_out = None
+
+    # ---- verify (2 <= T <= spec_max) path: same fused kernels, T rows (C11) ----
+    def _init_verify(self):
+        """Buffers for `verify`: the T token ids and the position of row 0 live in device
+        tensors so a step stays capturable, and each distinct cache layout (ring / full)
+        has one `key_pos` table and one `n_len` shared by the layers that use it."""
+        c, dev, T = self.cfg, self.tp.device, self.spec_max
+        self._vhost = torch.zeros(1 + T, dtype=torch.long).pin_memory()
+        self._vbuf = torch.zeros(1 + T, dtype=torch.long, device=dev)      # pos0, tokens
+        self._varange = torch.arange(T, device=dev)
+        # distinct (n_slots, window) layouts, in layer order
+        self._vlay, self._vlays = [], []
+        for L in self.layers:
+            key = (c.window, c.window) if L.swa else (self.max_ctx, 0)
+            if key not in self._vlays:
+                self._vlays.append(key)
+            self._vlay.append(self._vlays.index(key))
+        ncfg = len(self._vlays)
+        self._v32host = torch.zeros(1 + ncfg, dtype=torch.int32).pin_memory()
+        self._v32 = torch.zeros(1 + ncfg, dtype=torch.int32, device=dev)   # pos0, n_len per layout
+        self._vkey = [torch.zeros(n, dtype=torch.int32, device=dev) for n, _ in self._vlays]
+        self._vsplt = [self._split_swa if w else self._split_full for _, w in self._vlays]
+        self._vws: dict = {}
+        self._vnew_k, self._vnew_v, self._vsav_k, self._vsav_v = [], [], [], []
+        for L in self.layers:
+            # the rows the write would put in the cache, and the rows it overwrites
+            # (saved for `rollback`, in cache layout [Hkv, T, D] like cache[:, slots]);
+            # spec_max (8) < window (1024), so no two rows of a block share a slot
+            self._vnew_k.append(torch.zeros(T, L.n_kv_l, L.hd, dtype=self.kv_dtype, device=dev))
+            self._vnew_v.append(torch.zeros(T, L.n_kv_l, L.hd, dtype=self.kv_dtype, device=dev))
+            self._vsav_k.append(torch.zeros(L.n_kv_l, T, L.hd, dtype=self.kv_dtype, device=dev))
+            self._vsav_v.append(torch.zeros(L.n_kv_l, T, L.hd, dtype=self.kv_dtype, device=dev))
 
     def _decode_body(self) -> torch.Tensor:
         c, tp, eps = self.cfg, self.tp, self.cfg.eps
@@ -367,6 +419,7 @@ class Gemma4:
             d = tp.all_reduce(L.down(f))
             w_next = self.layers[il + 1].attn_norm if il + 1 < c.n_layer else self.output_norm
             x, h = K.add_norm(x, d, L.post_ffn_norm, eps, scale=L.out_scale, w2=w_next)
+        self.last_hidden = h        # C11: [1, D] after the final norm (static with a graph)
         out = tp.all_gather(self.lm_head(h))
         if c.softcap:
             out = torch.tanh(out / c.softcap) * c.softcap
@@ -388,6 +441,92 @@ class Gemma4:
             out = self._graph_out
         self.n_past += 1
         return out[0]
+
+    # ---- verify: T rows in one pass, `forward` for a speculative block (C11) ----
+    def _verify_body(self) -> torch.Tensor:
+        """One pass over the T rows in `self._vbuf`: the same fused kernels as
+        `_decode_body`, with `attn_verify` reading the cache and the T new rows from a
+        side buffer (the cache is only written after attention, 3.7)."""
+        c, tp, eps, T = self.cfg, self.tp, self.cfg.eps, self._vT
+        pos = self._vbuf[0] + self._varange[:T]                    # row i sits at pos0 + i
+        x = self.embed_tokens(self._vbuf[1:1 + T])
+        h = K.rms_norm(x, self.layers[0].attn_norm, eps)
+        Hq = self.n_head_l
+        for il, L in enumerate(self.layers):
+            kc, vc = self.cache[il]
+            Hkv, D = L.n_kv_l, L.hd
+            ci = self._vlay[il]
+            n_slots, window = self._vlays[ci]
+            qkv = L.qkv.gemm(h)
+            cos, sin = self.rope_swa if L.swa else self.rope
+            q = K.norm_rope(qkv[:, :Hq * D].view(T, Hq, D), L.q_norm, eps, cos, sin, pos)
+            kn = self._vnew_k[il][:T]
+            k_view = qkv[:, Hq * D:(Hq + Hkv) * D].view(T, Hkv, D)
+            v_view = qkv[:, (Hq + Hkv) * D:].view(T, Hkv, D) if L.has_v else k_view
+            K.norm_rope(k_view, L.k_norm, eps, cos, sin, pos, out=kn)
+            # where attn_v is absent V is the plain RMSNorm of the *raw* K projection:
+            # no weight, no RoPE, so it is not the K row and cannot share its buffer
+            vn = self._vnew_v[il][:T]
+            K.norm_rope(v_view, None, eps, out=vn)
+            slots = spec_slots(pos, window)
+            if window:            # the ring is about to lose these rows: keep them (3.7)
+                self._vsav_k[il][:, :T].copy_(kc[:, slots])
+                self._vsav_v[il][:, :T].copy_(vc[:, slots])
+            split = self._vsplt[ci]
+            nsp = triton.cdiv(n_slots, split)
+            ws = self._vws.get((T, nsp, D))
+            if ws is None:
+                self._vws[(T, nsp, D)] = ws = (torch.empty(T * Hq * nsp, device=tp.device),
+                                               torch.empty(T * Hq * nsp, device=tp.device),
+                                               torch.empty(T * Hq * nsp * D, device=tp.device))
+            a = K.attn_verify(q, kc, vc, kn, vn, self._vkey[ci], self._v32[0:1],
+                              self._v32[1 + ci:2 + ci], window, nsp, split, ws=ws)
+            kc[:, slots] = kn.transpose(0, 1)
+            vc[:, slots] = vn.transpose(0, 1)
+            o = tp.all_reduce(L.o.gemm(a.view(T, Hq * D)))
+            x, h = K.add_norm(x, o, L.post_attn_norm, eps, w2=L.ffn_norm)
+            f = K.gelu_mul(L.gate_up.gemm(h))
+            d = tp.all_reduce(L.down.gemm(f))
+            w_next = self.layers[il + 1].attn_norm if il + 1 < c.n_layer else self.output_norm
+            x, h = K.add_norm(x, d, L.post_ffn_norm, eps, scale=L.out_scale, w2=w_next)
+        self.last_hidden = h        # C11: [T, D] after the final norm, every row of the verify
+        out = tp.all_gather(self.lm_head.gemm(h))
+        if c.softcap:
+            out = torch.tanh(out / c.softcap) * c.softcap
+        return out
+
+    @torch.inference_mode()
+    def verify(self, tokens: list[int]) -> torch.Tensor:
+        """C11: append 2..spec_max tokens like `forward`, one kernel pass, and return the
+        logits after each of them ([T, n_vocab] float32, equal on every rank; a static
+        buffer once the step is captured). The rows the block overwrote are saved, so
+        `rollback` can put the context back."""
+        T = len(tokens)
+        if not 2 <= T <= self.spec_max:
+            raise ValueError(f"verify needs 2..{self.spec_max} tokens, got {T}")
+        if T > self.cfg.window:
+            raise ValueError(f"a verify of {T} rows needs window >= {T} (one row per slot)")
+        if self.n_past + T > self.max_ctx:
+            raise ValueError(f"context full ({self.n_past} + {T} > {self.max_ctx})")
+        pos0 = self.n_past
+        h = self._vhost
+        h[0] = pos0
+        for i, t in enumerate(tokens):
+            h[1 + i] = t
+        self._vbuf.copy_(h)
+        h32 = self._v32host
+        h32[0] = pos0
+        for ci, (n, window) in enumerate(self._vlays):
+            h32[1 + ci] = min(pos0, n)      # only the slots that hold a position
+            self._vkey[ci].copy_(K.kv_key_pos(pos0, n, window, self.tp.device))
+        self._v32.copy_(h32)
+        self._vT = T
+        # always eager for now: T is a kernel constant, so a graph would need one capture
+        # per T (and static buffers for the tables) -- S32 adds that
+        out = self._verify_body()
+        self.n_past += T
+        self._vmark = (pos0, T)
+        return out
 
     def _capture(self):
         dev = self.tp.device
