@@ -154,6 +154,7 @@ class Session:
             if len(generated) == max_tokens:  # everything that came back is fed, as today
                 model.forward([pending])
                 self.tokens.append(pending)
+                drafter.accept(self.tokens)   # the drafter keeps up with the context
                 self.last_truncated = True
                 break
             room = min(max_tokens - len(generated), model.max_ctx - model.n_past - 1,

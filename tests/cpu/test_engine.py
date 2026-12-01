@@ -1,10 +1,12 @@
 """CPU tests for pynference.engine (contract C4) over the fake C3 model:
-prefix reuse, stop, max_tokens, counts. The greedy stream from [1, 2, 3] is
+prefix reuse, stop, max_tokens, counts, and the drafter/controller the engine
+hands to its session (contract C13/C14). The greedy stream from [1, 2, 3] is
 7, 2, 4, 8, 4, 8, ... ((sum % 12) + 1)."""
 import pytest
 from fake_model import GREEDY, FakeModel, FakeTok
 
 from pynference.engine import Engine, Session
+from pynference.spec import SpecController
 
 
 def make() -> tuple[FakeModel, Session]:
@@ -96,3 +98,50 @@ def test_engine_unknown_op():
     e = Engine(FakeModel(), FakeTok())
     with pytest.raises(ValueError, match="unknown"):
         e.run({"op": "teleport"})
+
+
+class GreedyDrafter:
+    """Proposes what the fake model will emit, and records the C13 calls."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, int]] = []
+
+    def begin(self, tokens):
+        self.calls.append(("begin", len(tokens)))
+
+    def accept(self, tokens):
+        self.calls.append(("accept", len(tokens)))
+
+    def draft(self, tokens, k):
+        ctx, out = list(tokens), []
+        for _ in range(k):
+            out.append((sum(ctx) % 12) + 1)
+            ctx.append(out[-1])
+        self.calls.append(("draft", len(out)))
+        return out
+
+
+def test_engine_hands_the_drafter_and_controller_to_its_session():
+    m = FakeModel()
+    drafter, controller = GreedyDrafter(), SpecController(2)
+    e = Engine(m, FakeTok(), drafter=drafter, controller=controller)
+    assert e.session.drafter is drafter and e.session.controller is controller
+    assert e.session.controller.k() == 2                        # asked for, not invented
+
+    cmd = {"op": "generate", "ids": [1, 2, 3], "max_tokens": 2,
+           "sampling": dict(GREEDY), "stop_ids": [0]}
+    assert e.run(cmd) == [7, 2]                                 # the same text as the plain loop
+    assert m.verify_sizes == [2] and m.forward_sizes == [3]      # k cut to the one token missing
+    assert drafter.calls == [("begin", 3), ("draft", 1), ("accept", 5)]
+    assert controller.stats()["blocks"] == 1
+    assert e.run(cmd) == [7, 2]                                  # a new turn re-prefills
+    assert m.ctx[-2:] == [7, 2] and e.session.last_truncated
+
+
+def test_engine_without_a_drafter_stays_on_the_plain_loop():
+    m = FakeModel()
+    e = Engine(m, FakeTok())
+    assert e.session.drafter is None and e.session.controller is None
+    e.run({"op": "generate", "ids": [1, 2, 3], "max_tokens": 2,
+           "sampling": dict(GREEDY), "stop_ids": [0]})
+    assert m.verify_sizes == [] and m.forward_sizes == [3, 1, 1]
