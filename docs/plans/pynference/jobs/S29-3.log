@@ -1,0 +1,164 @@
+== start 02:39:31
+== canary gemma4 try1 exit 1 (02:40:36)
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (02:40:13)
+== regress gemma4: ppl 02:40:13
+== ppl exit 0 (02:40:36)
+Final estimate: PPL = 10098.7717 +/- 1479.38596  (2040 scored tokens, 8.7s)
+chat-it: max |dp| 2.05e-08 over top-10
+chat-en: max |dp| 3.02e-06 over top-10
+code: max |dp| 1.97e-04 over top-10
+raw: max |dp| 2.18e-03 over top-10
+ppl: baseline 10064.7540, now 10098.7717, rel diff 0.338%
+FAIL: chat-it: top-10 ids differ at step 2
+FAIL: raw: max |dp| 2.18e-03 > 1e-3
+FAIL: ppl rel diff 0.338% > 0.1%
+FAIL
+== canary gemma4 try2 exit 1 (02:41:25)
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (02:41:05)
+== regress gemma4: ppl 02:41:05
+== ppl exit 0 (02:41:25)
+Final estimate: PPL = 10098.7717 +/- 1479.38596  (2040 scored tokens, 7.6s)
+chat-it: max |dp| 1.98e-08 over top-10
+chat-en: max |dp| 2.79e-06 over top-10
+code: max |dp| 1.97e-04 over top-10
+raw: max |dp| 1.94e-03 over top-10
+ppl: baseline 10064.7540, now 10098.7717, rel diff 0.338%
+FAIL: chat-it: top-10 ids differ at step 2
+FAIL: raw: max |dp| 1.94e-03 > 1e-3
+FAIL: ppl rel diff 0.338% > 0.1%
+FAIL
+== tests/gpu exit 1 (02:45:18)
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_all_m_and_non_contiguous[32-32]
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_all_m_and_non_contiguous[37-96]
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_all_m_and_non_contiguous[128-320]
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_all_m_and_non_contiguous[256-640]
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_all_m_and_non_contiguous[1000-1056]
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_all_m_and_non_contiguous[128-320]
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_all_m_and_non_contiguous[256-640]
+FAILED tests/gpu/test_q8_gemm.py::test_gemm_all_m_and_non_contiguous[1000-1056]
+5 failed, 234 passed, 7 skipped, 1 warning in 231.52s (0:03:51)
+== gemm sweep exit 0 (02:45:34)
+gemv    8192x 5376 M=1  autotuned gemv :     79.4 us   589.1 GB/s
+call    8192x 5376 M=1  gemv (M == 1)    :     80.1 us   584.1 GB/s  x 1.01
+call    8192x 5376 M=2  dequant+matmul :    504.3 us    92.8 GB/s  x 6.35
+call    8192x 5376 M=4  dequant+matmul :    508.7 us    92.0 GB/s  x 6.40
+call    8192x 5376 M=8  dequant+matmul :    538.5 us    86.9 GB/s  x 6.78
+gemv    5376x10752 M=1  autotuned gemv :    109.5 us   560.7 GB/s
+call    5376x10752 M=1  gemv (M == 1)    :    110.0 us   558.5 GB/s  x 1.00
+call    5376x10752 M=2  dequant+matmul :    693.5 us    88.6 GB/s  x 6.33
+call    5376x10752 M=4  dequant+matmul :    702.7 us    87.4 GB/s  x 6.42
+call    5376x10752 M=8  dequant+matmul :    703.6 us    87.3 GB/s  x 6.42
+gemv   21504x 5376 M=1  autotuned gemv :    210.8 us   582.7 GB/s
+call   21504x 5376 M=1  gemv (M == 1)    :    211.3 us   581.2 GB/s  x 1.00
+call   21504x 5376 M=2  dequant+matmul :   1442.2 us    85.2 GB/s  x 6.84
+call   21504x 5376 M=4  dequant+matmul :   1441.5 us    85.2 GB/s  x 6.84
+call   21504x 5376 M=8  dequant+matmul :   1451.8 us    84.6 GB/s  x 6.89
+gemv  131072x 5376 M=1  autotuned gemv :   1256.4 us   595.9 GB/s
+call  131072x 5376 M=1  gemv (M == 1)    :   1260.0 us   594.2 GB/s  x 1.00
+call  131072x 5376 M=2  dequant+matmul :   9453.3 us    79.2 GB/s  x 7.52
+call  131072x 5376 M=4  dequant+matmul :   9464.0 us    79.1 GB/s  x 7.53
+call  131072x 5376 M=8  dequant+matmul :   9505.3 us    78.8 GB/s  x 7.57
+== summary (x = vs the autotuned single-row gemv) ==
+BEST   5376x10752 M=4  (8, 256, 8, True)           161.5 us
+BEST   5376x10752 M=8  (16, 512, 8, True)          285.5 us
+BEST   8192x 5376 M=4  (16, 512, 8, False)         236.9 us
+BEST   8192x 5376 M=8  (16, 512, 8, False)         283.5 us
+BEST  21504x 5376 M=4  (8, 256, 8, True)           301.1 us
+BEST  21504x 5376 M=8  (16, 512, 8, True)          536.8 us
+BEST 131072x 5376 M=4  (8, 256, 8, True)          1801.1 us
+BEST 131072x 5376 M=8  (16, 512, 8, False)        3225.4 us
+== cost gemma-4-31B-it-Q8_0 exit 124 (02:51:35)
+[rank0]:   File "/home/alvise/pynference/bench/spec_cost.py", line 164, in measure
+[rank0]:     _timeit(fwd_t, 4, dev)                      # discard compilation
+[rank0]:     ~~~~~~~^^^^^^^^^^^^^^^
+[rank0]:   File "/home/alvise/pynference/bench/spec_cost.py", line 58, in _timeit
+[rank0]:     fn()
+[rank0]:     ~~^^
+[rank0]:   File "/home/alvise/pynference/bench/spec_cost.py", line 162, in fwd_t
+[rank0]:     model.forward(tids[:t], all_logits=True)
+[rank0]:     ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[rank0]:   File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/utils/_contextlib.py", line 158, in inference_mode
+[rank0]:     return func(*args, **kwargs)
+[rank0]:   File "/home/alvise/pynference/pynference/models/gemma4.py", line 317, in forward
+[rank0]:     ids = torch.tensor(part, dtype=torch.long, device=dev)
+[rank0]: RuntimeError: level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)
+Traceback (most recent call last):
+== cost Qwen3.8-27B-Q8_0 exit 0 (02:53:39)
+[Qwen3.8-27B-Q8_0] ctx 512
+[Qwen3.8-27B-Q8_0] decode fused: 47.00 ms/token  (21.3 tok/s)
+[Qwen3.8-27B-Q8_0] decode graph: 29.81 ms/token  (33.5 tok/s)
+[Qwen3.8-27B-Q8_0] fwd T=2     :  468.38 ms/step  = 234.19 ms/token  (x9.97 vs fused decode)
+[Qwen3.8-27B-Q8_0] fwd T=4     :  470.78 ms/step  = 117.70 ms/token  (x10.02 vs fused decode)
+[Qwen3.8-27B-Q8_0] fwd T=8     :  476.11 ms/step  = 59.51 ms/token  (x10.13 vs fused decode)
+== cost Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004 exit 0 (02:58:07)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] ctx 512
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] decode fused: 179.19 ms/token  (5.6 tok/s)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] decode graph: 80.77 ms/token  (12.4 tok/s)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] fwd T=2     :  475.04 ms/step  = 237.52 ms/token  (x2.65 vs fused decode)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] fwd T=4     :  736.38 ms/step  = 184.10 ms/token  (x4.11 vs fused decode)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] fwd T=8     : 1092.56 ms/step  = 136.57 ms/token  (x6.10 vs fused decode)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] store: hits 71609 misses 47981 copied 110.11 GiB
+== cost gpt-oss-120b-MXFP4 exit 0 (03:00:16)
+[gpt-oss-120b-MXFP4] ctx 512
+[gpt-oss-120b-MXFP4] decode fused: 265.47 ms/token  (3.8 tok/s)
+[gpt-oss-120b-MXFP4] decode graph: 62.38 ms/token  (16.0 tok/s)
+[gpt-oss-120b-MXFP4] fwd T=2     :  210.28 ms/step  = 105.14 ms/token  (x0.79 vs fused decode)
+[gpt-oss-120b-MXFP4] fwd T=4     :  395.89 ms/step  = 98.97 ms/token  (x1.49 vs fused decode)
+[gpt-oss-120b-MXFP4] fwd T=8     :  612.75 ms/step  = 76.59 ms/token  (x2.31 vs fused decode)
+[gpt-oss-120b-MXFP4] store: hits 23628 misses 10509 copied 129.38 GiB
+== gen gemma-4-31B-it-Q8_0 exit 0 (03:02:58)
+[gemma-4-31B-it-Q8_0] ctx 2048
+[gemma-4-31B-it-Q8_0] code-write : prompt  129 tok, finite True, top1 x 23/256 ( 9.0%)
+[gemma-4-31B-it-Q8_0] code-edit  : prompt  464 tok, finite True, top1 x 20/256 ( 7.8%)
+[gemma-4-31B-it-Q8_0] summarize  : prompt  513 tok, finite True, top1 x253/256 (98.8%)
+[gemma-4-31B-it-Q8_0] chat-it    : prompt   78 tok, finite True, top1 x 11/256 ( 4.3%)
+[gemma-4-31B-it-Q8_0] chat-en    : prompt   74 tok, finite True, top1 x 24/256 ( 9.4%)
+[gemma-4-31B-it-Q8_0] json-extract: prompt  221 tok, finite True, top1 x 38/256 (14.8%)
+[gemma-4-31B-it-Q8_0] wrote results/jobs/S29-3/spec_gen_gemma-4-31B-it-Q8_0.json
+== gen Qwen3.8-27B-Q8_0 exit 0 (03:08:50)
+[Qwen3.8-27B-Q8_0] ctx 2048
+[Qwen3.8-27B-Q8_0] code-write : prompt  121 tok, finite True, top1 x 16/256 ( 6.2%)
+[Qwen3.8-27B-Q8_0] code-edit  : prompt  436 tok, finite True, top1 x 21/256 ( 8.2%)
+[Qwen3.8-27B-Q8_0] summarize  : prompt  527 tok, finite True, top1 x 16/256 ( 6.2%)
+[Qwen3.8-27B-Q8_0] chat-it    : prompt   90 tok, finite True, top1 x 10/256 ( 3.9%)
+[Qwen3.8-27B-Q8_0] chat-en    : prompt   86 tok, finite True, top1 x 67/256 (26.2%)
+[Qwen3.8-27B-Q8_0] json-extract: prompt  228 tok, finite True, top1 x 28/256 (10.9%)
+[Qwen3.8-27B-Q8_0] wrote results/jobs/S29-3/spec_gen_Qwen3.8-27B-Q8_0.json
+== gen Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004 exit 0 (03:14:15)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] ctx 2048
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] code-write : prompt  121 tok, finite True, top1 x 13/256 ( 5.1%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] code-edit  : prompt  436 tok, finite True, top1 x 16/256 ( 6.2%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] summarize  : prompt  527 tok, finite True, top1 x 13/256 ( 5.1%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] chat-it    : prompt   90 tok, finite True, top1 x 12/256 ( 4.7%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] chat-en    : prompt   86 tok, finite True, top1 x 17/256 ( 6.6%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] json-extract: prompt  228 tok, finite True, top1 x 25/256 ( 9.8%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] wrote results/jobs/S29-3/spec_gen_Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.json
+== gen gpt-oss-120b-MXFP4 exit 0 (03:17:32)
+[gpt-oss-120b-MXFP4] ctx 2048
+[gpt-oss-120b-MXFP4] code-write : prompt  118 tok, finite True, top1 x 13/256 ( 5.1%)
+[gpt-oss-120b-MXFP4] code-edit  : prompt  408 tok, finite True, top1 x 10/256 ( 3.9%)
+[gpt-oss-120b-MXFP4] summarize  : prompt  519 tok, finite True, top1 x 11/256 ( 4.3%)
+[gpt-oss-120b-MXFP4] chat-it    : prompt   91 tok, finite True, top1 x 16/256 ( 6.2%)
+[gpt-oss-120b-MXFP4] chat-en    : prompt   85 tok, finite True, top1 x 10/256 ( 3.9%)
+[gpt-oss-120b-MXFP4] json-extract: prompt  217 tok, finite True, top1 x 33/256 (12.9%)
+[gpt-oss-120b-MXFP4] wrote results/jobs/S29-3/spec_gen_gpt-oss-120b-MXFP4.json
+total 208
+-rw-rw-r-- 1 alvise alvise   925 Dec  1 02:40 canary1.log
+-rw-rw-r-- 1 alvise alvise   923 Dec  1 02:41 canary2.log
+-rw-rw-r-- 1 alvise alvise  5469 Dec  1 02:51 cost-gemma-4-31B-it-Q8_0.log
+-rw-rw-r-- 1 alvise alvise 16275 Dec  1 03:00 cost-gpt-oss-120b-MXFP4.log
+-rw-rw-r-- 1 alvise alvise  1955 Dec  1 02:53 cost-Qwen3.8-27B-Q8_0.log
+-rw-rw-r-- 1 alvise alvise 21116 Dec  1 02:57 cost-Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.log
+-rw-rw-r-- 1 alvise alvise 10565 Dec  1 02:45 gemm.log
+-rw-rw-r-- 1 alvise alvise  2130 Dec  1 03:02 gen-gemma-4-31B-it-Q8_0.log
+-rw-rw-r-- 1 alvise alvise 16391 Dec  1 03:17 gen-gpt-oss-120b-MXFP4.log
+-rw-rw-r-- 1 alvise alvise  2138 Dec  1 03:08 gen-Qwen3.8-27B-Q8_0.log
+-rw-rw-r-- 1 alvise alvise 21280 Dec  1 03:14 gen-Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.log
+-rw-rw-r-- 1 alvise alvise  4059 Dec  1 02:45 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise 20064 Dec  1 03:02 spec_gen_gemma-4-31B-it-Q8_0.json
+-rw-rw-r-- 1 alvise alvise 17655 Dec  1 03:17 spec_gen_gpt-oss-120b-MXFP4.json
+-rw-rw-r-- 1 alvise alvise 16834 Dec  1 03:08 spec_gen_Qwen3.8-27B-Q8_0.json
+-rw-rw-r-- 1 alvise alvise 17159 Dec  1 03:14 spec_gen_Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.json
+== end 03:17:32
