@@ -1,0 +1,94 @@
+== start 11:32:50
+fcd52cebacb165a98df5abe6fb70dbf076835f4a06e064ffb33dd739b8835c9c  /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf
+5ae8b0117bed601e8924c6305bd5b0585de361d51f0e77091bcb4252cf1f27de  /nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q8_0.gguf
+/nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 32635676896 2026-12-01 10:54:35.071873823 +0100
+== canary gemma4 try1 exit 0 (11:34:42)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (11:34:19)
+== regress gemma4: ppl 11:34:19
+== ppl exit 0 (11:34:42)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 9.0s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== gen gemma-4-31B-it-Q8_0 exit 0 (11:36:04)
+[gemma-4-31B-it-Q8_0] ctx 2048
+[gemma-4-31B-it-Q8_0] code-write : prompt  129 tok, finite True, top1 x 23/256 ( 9.0%)
+[gemma-4-31B-it-Q8_0] code-edit  : prompt  464 tok, finite True, top1 x 20/256 ( 7.8%)
+[gemma-4-31B-it-Q8_0] summarize  : prompt  513 tok, finite True, top1 x253/256 (98.8%)
+[gemma-4-31B-it-Q8_0] chat-it    : prompt   78 tok, finite True, top1 x 11/256 ( 4.3%)
+[gemma-4-31B-it-Q8_0] chat-en    : prompt   74 tok, finite True, top1 x 24/256 ( 9.4%)
+[gemma-4-31B-it-Q8_0] json-extract: prompt  221 tok, finite True, top1 x 25/256 ( 9.8%)
+[gemma-4-31B-it-Q8_0] wrote results/jobs/S29-6/spec_gen_gemma-4-31B-it-Q8_0.json
+== gen Qwen3.8-27B-Q8_0 exit 0 (11:38:00)
+[Qwen3.8-27B-Q8_0] ctx 2048
+[Qwen3.8-27B-Q8_0] code-write : prompt  121 tok, finite True, top1 x 16/256 ( 6.2%)
+[Qwen3.8-27B-Q8_0] code-edit  : prompt  436 tok, finite True, top1 x 21/256 ( 8.2%)
+[Qwen3.8-27B-Q8_0] summarize  : prompt  527 tok, finite True, top1 x 16/256 ( 6.2%)
+[Qwen3.8-27B-Q8_0] chat-it    : prompt   90 tok, finite True, top1 x 10/256 ( 3.9%)
+[Qwen3.8-27B-Q8_0] chat-en    : prompt   86 tok, finite True, top1 x 67/256 (26.2%)
+[Qwen3.8-27B-Q8_0] json-extract: prompt  228 tok, finite True, top1 x 28/256 (10.9%)
+[Qwen3.8-27B-Q8_0] wrote results/jobs/S29-6/spec_gen_Qwen3.8-27B-Q8_0.json
+== gen Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004 exit 0 (11:43:41)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] ctx 2048
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] code-write : prompt  121 tok, finite True, top1 x 20/256 ( 7.8%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] code-edit  : prompt  436 tok, finite True, top1 x 17/256 ( 6.6%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] summarize  : prompt  527 tok, finite True, top1 x 19/256 ( 7.4%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] chat-it    : prompt   90 tok, finite True, top1 x 12/256 ( 4.7%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] chat-en    : prompt   86 tok, finite True, top1 x 15/256 ( 5.9%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] json-extract: prompt  228 tok, finite True, top1 x 22/256 ( 8.6%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] wrote results/jobs/S29-6/spec_gen_Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.json
+== gen gpt-oss-120b-MXFP4 exit 0 (11:46:24)
+[gpt-oss-120b-MXFP4] ctx 2048
+[gpt-oss-120b-MXFP4] code-write : prompt  118 tok, finite True, top1 x 13/256 ( 5.1%)
+[gpt-oss-120b-MXFP4] code-edit  : prompt  408 tok, finite True, top1 x 10/256 ( 3.9%)
+[gpt-oss-120b-MXFP4] summarize  : prompt  519 tok, finite True, top1 x 11/256 ( 4.3%)
+[gpt-oss-120b-MXFP4] chat-it    : prompt   91 tok, finite True, top1 x 16/256 ( 6.2%)
+[gpt-oss-120b-MXFP4] chat-en    : prompt   85 tok, finite True, top1 x 10/256 ( 3.9%)
+[gpt-oss-120b-MXFP4] json-extract: prompt  217 tok, finite True, top1 x 33/256 (12.9%)
+[gpt-oss-120b-MXFP4] wrote results/jobs/S29-6/spec_gen_gpt-oss-120b-MXFP4.json
+== tests/gpu exit 0 (11:50:13)
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+239 passed, 7 skipped, 1 warning in 227.24s (0:03:47)
+== canary gemma4 after pytest exit 0 (11:51:48)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (11:51:24)
+== regress gemma4: ppl 11:51:24
+== ppl exit 0 (11:51:48)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 9.4s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+fcd52cebacb165a98df5abe6fb70dbf076835f4a06e064ffb33dd739b8835c9c  /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf
+5ae8b0117bed601e8924c6305bd5b0585de361d51f0e77091bcb4252cf1f27de  /nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q8_0.gguf
+== files unchanged during the job
+ 11:52:04 up  1:06,  3 users,  load average: 2.01, 2.23, 2.21
+total 152
+-rw-rw-r-- 1 alvise alvise   818 Dec  1 11:34 canary1.log
+-rw-rw-r-- 1 alvise alvise   818 Dec  1 11:51 canary-after-pytest.log
+-rw-rw-r-- 1 alvise alvise  2126 Dec  1 11:36 gen-gemma-4-31B-it-Q8_0.log
+-rw-rw-r-- 1 alvise alvise 16391 Dec  1 11:46 gen-gpt-oss-120b-MXFP4.log
+-rw-rw-r-- 1 alvise alvise  2132 Dec  1 11:37 gen-Qwen3.8-27B-Q8_0.log
+-rw-rw-r-- 1 alvise alvise 21280 Dec  1 11:43 gen-Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.log
+-rw-rw-r-- 1 alvise alvise   753 Dec  1 11:50 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise   224 Dec  1 11:52 sha-end.log
+-rw-rw-r-- 1 alvise alvise   224 Dec  1 11:33 sha-start.log
+-rw-rw-r-- 1 alvise alvise 19997 Dec  1 11:36 spec_gen_gemma-4-31B-it-Q8_0.json
+-rw-rw-r-- 1 alvise alvise 17649 Dec  1 11:46 spec_gen_gpt-oss-120b-MXFP4.json
+-rw-rw-r-- 1 alvise alvise 16834 Dec  1 11:37 spec_gen_Qwen3.8-27B-Q8_0.json
+-rw-rw-r-- 1 alvise alvise 17104 Dec  1 11:43 spec_gen_Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.json
+== end 11:52:05
