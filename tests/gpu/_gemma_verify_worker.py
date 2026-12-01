@@ -34,16 +34,26 @@ timings: that is what the whole `pytest tests/gpu` suite runs, the job itself ru
 `full` first. GEMMA_VERIFY_LENGTHS="1023,1500" runs only those lengths, which is how a
 job reruns the lengths a dead attempt left without a result (S31-6).
 
-Two defences against losing a whole GPU window, both bought with a window each:
-`warm_collectives` runs the collectives and sizes their buffers **before** the 60 GB of
-weights are resident (the oneCCL deaths of S31-2/S31-4 and the silent hang of S31-6 all
-hit the *first* collective after the load), and `arm` re-arms a `faulthandler` watchdog
+Two defences against losing a whole GPU window: `arm` re-arms a `faulthandler` watchdog
 per phase, so a collective that never returns prints the stacks of every thread and dies
 instead of sitting silent until the job's own `timeout` kills it (S31-6: 24 minutes of
-nothing, exit 124, no clue in the log). A third one costs nothing: the battery runs
-**before** `timings`, so a window that gets cut short still carries the C12 verdict for
-the lengths it covered, and loses only the milliseconds (S31-8 was SIGTERMed from outside
-8 s into the timings, with a healthy run behind it and no result in front of it).
+nothing, exit 124, no clue in the log); and the battery runs **before** `timings`, so a
+window that gets cut short still carries the C12 verdict for the lengths it covered, and
+loses only the milliseconds (S31-8 was SIGTERMed from outside 8 s into the timings, with a
+healthy run behind it and no result in front of it).
+
+What is **not** here any more: a collective before `load_model`. Jobs S31-7/S31-9 added a
+`warm_collectives` meant to size `parallel.TP._buf` while the device was still empty (the
+theory: the oneCCL deaths of S31-2/S31-4 and the hang of S31-6 all asked for that room on
+a full device). It cost two windows instead of saving them -- `dist.barrier()` in S31-7
+(22 of 23 ranks, `UR_RESULT_ERROR_DEVICE_LOST`), plain `torch.xpu.synchronize` after an
+`all_reduce`/`all_gather` in S31-9 (rank1, ~20 s after the ranks came up, and the handler
+meant to make it non-fatal raised too, on `empty_cache`) -- and in that same window of
+S31-9 the canary and the 256 two-rank tests of `pytest tests/gpu` passed, i.e. every
+collective taken **after** the load was healthy while the only two processes that died
+were the two that talked before it. S31-3, with no warm-up at all, ran the whole
+7-length battery in 60 s. So: no device call before the weights, and the loader's blocks
+are handed back before the first (5-token) step.
 
 Run only inside a GPU job (2.4).
 """
@@ -420,37 +430,6 @@ def arm(seconds):
     faulthandler.dump_traceback_later(seconds, exit=True)
 
 
-def warm_collectives(tp, n: int, say):
-    """Run both TP collectives once, with `pynference.parallel`'s persistent buffers already
-    sized for the largest message the battery sends (`verify` gathers `spec_max` rows of
-    vocab/world logits), while the GPUs still hold a few MB instead of the weights.
-
-    The `onecclAllGather ... UR_RESULT_ERROR_OUT_OF_RESOURCES` deaths of S31-2/S31-4 and the
-    silent hang of S31-6 all hit the **first** collective after the load: oneCCL registers
-    every new buffer address for GPU-to-GPU access (see the comment on `TP._buf`), and asking
-    the backend for that much room when the device is full is exactly where it gives out or
-    sleeps forever. A buffer that already exists cannot ask again -- `TP._buf` only grows --
-    so the real collectives then only ever copy into a registered address. No-op at world 1.
-
-    **No `tp.barrier()` in here.** Job S31-7 added one and it is the only thing that died:
-    `dist.barrier()` on the xccl group failed on rank1 with `UR_RESULT_ERROR_DEVICE_LOST` (20)
-    in 22 of 23 attempts (and in the short battery of `pytest tests/gpu`, green in S31-6),
-    always with the two collectives right before it already finished. A device barrier is a
-    call the rest of the codebase never makes on the xccl group -- `parallel.TP.barrier` has
-    no other caller, so no other test or the canary ever exercised it -- and `synchronize`
-    gives the warm-up everything it needs (both ranks run the same sequence anyway)."""
-    if tp.world < 2:
-        return
-    for dt in (torch.float32, torch.float16):      # both dtypes the model gathers/reduces
-        a = torch.zeros(n, dtype=dt, device=tp.device)
-        tp.all_reduce(a)
-        tp.all_gather(a)
-        torch.xpu.synchronize(tp.device)           # per collective: never `tp.barrier()`
-        del a
-    say(f"[gemma4] collectives warmed ({n} elems/rank, fp32+fp16) {time.strftime('%T')}",
-        flush=True)
-
-
 def timed(fn, dev, n=30, warm=3):
     """Seconds per call, after a warm-up (kernel compile, autotune)."""
     for _ in range(warm):
@@ -515,14 +494,11 @@ def main():
     say(f"[gemma4] ranks up, loading {MODEL} {time.strftime('%T')}", flush=True)
     g = GGUFFile(MODEL)
     tok = load_tokenizer(g)
-    n = max(T_SAME) * (int(g.tensors["token_embd.weight"].shape[1]) // max(tp.world, 1))
-    try:
-        warm_collectives(tp, n, say)                 # while the GPUs are still empty
-    except Exception as e:                           # a mitigation is never allowed to become
-        say(f"[gemma4] warm collectives FAILED {type(e).__name__}: {e} "
-            f"{time.strftime('%T')}", flush=True)    # the reason a window measures nothing:
-        torch.xpu.empty_cache()                      # S31-3 ran the whole battery with no
-                                                     # warm-up at all, so just carry on
+    # No device call before this line, and nothing of the sort may come back (module
+    # docstring): a `dist.barrier()` (S31-7) and then an `all_reduce`/`all_gather` +
+    # `synchronize` (S31-9) both lost the device on rank1 ~20 s after the ranks came up,
+    # with the weights still to load, while every post-load collective of the same window
+    # -- the canary, the 256 two-rank tests -- was fine.
     model = load_model(g, tp, max_ctx=8192)
     model.fast_decode, model.use_graph = True, False   # the plain fused decode path
     say(f"[gemma4] level={LEVEL} lengths={LENGTHS} window={model.cfg.window} "

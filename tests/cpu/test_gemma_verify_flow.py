@@ -16,6 +16,8 @@ import ast
 import importlib.util
 import pathlib
 import random
+import shutil
+import subprocess
 
 import pytest
 import torch
@@ -311,38 +313,87 @@ def test_the_watchdog_is_a_c_timer_armed_once_per_phase():
     assert _calls(m, "register"), "a SIGTERM from the job's timeout must also dump"
 
 
-def test_the_collectives_are_warmed_before_the_weights_load():
-    """All three batteries that measured nothing (S31-2, S31-4: `onecclAllGather
-    ... OUT_OF_RESOURCES`; S31-6: a hang) died on the **first** collective after the 60 GB
-    load, where oneCCL has to register a fresh buffer address on a full device. So the
-    collectives run -- and `TP._buf` sizes its persistent buffers at the widest message the
-    battery sends -- while the GPUs are still empty, and the loader's cached blocks are
-    handed back before the first real step."""
+def test_nothing_touches_the_device_before_the_weights_load():
+    """No device call before `load_model`, and none of the old warm-up may come back.
+    S31-7 put a `tp.barrier()` there, S31-9 replaced it with `all_reduce`/`all_gather` +
+    `torch.xpu.synchronize`: both died on rank1 with `UR_RESULT_ERROR_DEVICE_LOST` about 20 s
+    after the ranks came up, with the weights still to load (and in S31-9 the handler meant
+    to make the failure non-fatal raised itself, on `empty_cache`, so the "safe" warm-up
+    killed the run anyway). In that same window the canary and the 256 two-rank tests were
+    green -- every collective taken **after** the load was healthy, and the only processes
+    that died were the two that talked before it -- while S31-3, with no warm-up at all, ran
+    the whole 7-length battery in 60 s. The loader's blocks are still handed back, but after
+    the load, where the defences have never cost a window."""
     m = _fn("main")
-    warm, load = _calls(m, "warm_collectives"), _calls(m, "load_model")
-    assert warm and load and min(warm) < min(load), \
-        "warm_collectives must run before load_model: after it, the device is full"
-    assert _calls(_fn("warm_collectives"), "all_gather"), \
-        "the collective that died is the gather of the head: warm it too"
-    assert _calls(m, "empty_cache"), "give the loader's blocks back before the first step"
-    warm = [n for n in ast.walk(m) if isinstance(n, ast.Try)      # the call must sit in a try
-            and any(isinstance(c, ast.Expr) and isinstance(c.value, ast.Call)
-                    and getattr(c.value.func, "id", None) == "warm_collectives"
-                    for c in n.body)]                             # ...with a handler
-    assert warm and warm[0].handlers, \
-        "a warm-up that raises must not end the run: it exists to save the window (S31-7)"
+    load = _calls(m, "load_model")
+    assert load, "main must load the model"
+    banned = {"warm_collectives", "barrier", "all_reduce", "all_gather", "synchronize",
+              "empty_cache", "empty", "zeros", "ones", "full", "randn", "to"}
+    early = [f"{getattr(n.func, 'attr', None) or getattr(n.func, 'id', None)}:{n.lineno}"
+             for n in ast.walk(m) if isinstance(n, ast.Call)
+             and (getattr(n.func, "attr", None) in banned
+                  or getattr(n.func, "id", None) in banned)
+             and n.lineno < min(load)]
+    assert not early, f"no device call before load_model (S31-7/S31-9): {early}"
+    cache = _calls(m, "empty_cache")
+    assert cache and min(cache) > min(load), \
+        "give the loader's blocks back before the first step: after the load, never before"
 
 
-def test_the_warm_up_never_calls_the_device_barrier():
-    """Job S31-7 lost the window to its own defence: `tp.barrier()` (a `dist.barrier()` on
-    the xccl group) died on rank1 with `UR_RESULT_ERROR_DEVICE_LOST` in 22 of 23 attempts and
-    in the short battery too, while the `all_reduce`/`all_gather` right before it passed.
-    Nothing else in the codebase ever barriers that group -- `TP.barrier` has no other caller
-    in `pynference/` or `tests/` -- so this harness is the only thing that can hit it, and a
-    GPU job is far too expensive a place to discover it. `synchronize` is enough: both ranks
-    run the same sequence."""
-    for name in ("warm_collectives", "same_state", "battery", "main"):
+def test_the_battery_never_calls_the_device_barrier():
+    """Job S31-7 lost the window to `tp.barrier()` (a `dist.barrier()` on the xccl group):
+    `UR_RESULT_ERROR_DEVICE_LOST` in 22 of 23 attempts and in the short battery too, while
+    the `all_reduce`/`all_gather` right before it passed. Nothing else in the codebase ever
+    barriers that group -- `TP.barrier` has no other caller in `pynference/` or `tests/` --
+    so this harness is the only thing that can hit it, and a GPU job is far too expensive a
+    place to discover it. `synchronize` is enough: both ranks run the same sequence."""
+    for name in ("same_state", "battery", "timings", "main"):
         assert not _calls(_fn(name), "barrier"), f"{name} must not call tp.barrier()"
+
+
+BUDGET = ROOT / "tests" / "gpu" / "_gemma_verify_budget.sh"
+
+
+def _sh(line):
+    """Run a line of the job scripts' bash (they run on the PC, so the arithmetic the rerun
+    loop uses is testable here). Sourcing the helper must define it and do nothing else."""
+    if shutil.which("bash") is None:
+        pytest.skip("no bash on this machine")
+    p = subprocess.run(["bash", "-c", f'. "{BUDGET}"; {line}'],
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    return p.stdout.strip()
+
+
+def test_the_rerun_budget_is_estimated_from_what_the_last_attempt_did():
+    """Job S31-9 wasted a whole window on its own rerun guard: an attempt died in **23 s**
+    (a collective, before the load), and the guard still costed a rerun of the seven
+    lengths as `load + one watchdog phase each` (120 + 480*7 = 3480 s), compared that with
+    the 3277 s left, and gave up on the reruns -- with three reruns and 55 minutes unused.
+    A cost estimate has to look at the attempt that just died."""
+    assert _sh("echo ok") == "ok", "sourcing the helper must not run anything"
+    died = int(_sh("rerun_seconds 7 0 23"))          # nothing measured, died at once
+    assert 0 < died <= 400, died
+    assert _sh(f"fits 3277 {died} && echo yes || echo no") == "yes", \
+        "a rerun of the same lengths must be tried after an attempt that died at once"
+    # a normal resume: 2 lengths left, the last attempt worked for 900 s -> one phase each
+    assert int(_sh("rerun_seconds 2 5 900")) == 120 + 480 * 2
+    # and when it genuinely does not fit the loop stops: the canary (~2 min) and
+    # `pytest tests/gpu` (~5 min) need the rest of the window (2.9 wants both on record)
+    assert _sh("fits 1500 1080 && echo yes || echo no") == "no"
+    assert _sh("fits 1980 1080 && echo yes || echo no") == "yes"   # the boundary exactly
+
+
+def test_the_newest_battery_job_uses_the_budget_helper():
+    """The helper only saves a window if the job calls it: a job that re-invents the
+    arithmetic in place brings S31-9's dead 55 minutes back, and no test would notice."""
+    jobs = sorted((ROOT / "docs" / "plans" / "pynference" / "jobs").glob("S31-*.sh"),
+                  key=lambda p: int(p.stem.split("-")[1]))
+    assert jobs, "the S31 job scripts are gone"
+    src = jobs[-1].read_text(encoding="utf-8")
+    if "rerun" in src:
+        assert "_gemma_verify_budget.sh" in src, "the job must source the budget helper"
+        assert "rerun_seconds" in src and "fits " in src, "the job must use both functions"
 
 
 def test_the_battery_announces_the_length_it_is_starting():
