@@ -31,12 +31,25 @@ Both ranks take every decision from one seeded `random.Random` and from the
 
 GEMMA_VERIFY_LEVEL=short trims the battery to one length and 3 rounds, and drops the
 timings: that is what the whole `pytest tests/gpu` suite runs, the job itself runs
-`full` first. Run only inside a GPU job (2.4).
+`full` first. GEMMA_VERIFY_LENGTHS="1023,1500" runs only those lengths, which is how a
+job reruns the lengths a dead attempt left without a result (S31-6).
+
+Two defences against losing a whole GPU window, both bought with a window each:
+`warm_collectives` runs the collectives and sizes their buffers **before** the 60 GB of
+weights are resident (the oneCCL deaths of S31-2/S31-4 and the silent hang of S31-6 all
+hit the *first* collective after the load), and `arm` re-arms a `faulthandler` watchdog
+per phase, so a collective that never returns prints the stacks of every thread and dies
+instead of sitting silent until the job's own `timeout` kills it (S31-6: 24 minutes of
+nothing, exit 124, no clue in the log).
+
+Run only inside a GPU job (2.4).
 """
+import faulthandler
 import json
 import math
 import os
 import random
+import signal
 import sys
 import time
 
@@ -53,8 +66,24 @@ from pynference.tokenizer import chat_prompt, load_tokenizer  # noqa: E402
 
 MODEL = os.environ.get("GEMMA_GGUF", "/nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf")
 LEVEL = os.environ.get("GEMMA_VERIFY_LEVEL", "full")
-LENGTHS = [5, 500, 1000, 1020, 1023, 1024, 1500] if LEVEL == "full" else [1023]
+FULL_LENGTHS = [5, 500, 1000, 1020, 1023, 1024, 1500]
+
+
+def lengths_from_env(default):
+    """`GEMMA_VERIFY_LENGTHS="1023,1500"` runs only those lengths. A full attempt that dies
+    part-way (a collective hang, a backend death) has already measured the lengths that
+    printed a `RES` line, so the job reruns the rest in fresh processes and one bad length
+    costs one battery, not the window. Empty or unset -> the default of the level."""
+    out = [int(x) for x in os.environ.get("GEMMA_VERIFY_LENGTHS", "").replace(",", " ").split()]
+    return out or list(default)
+
+
+LENGTHS = lengths_from_env(FULL_LENGTHS if LEVEL == "full" else [1023])
 ROUNDS = 20 if LEVEL == "full" else 3
+# watchdog seconds: a battery of one length is ~40 s of GPU at the outside, so these are
+# ~10x the honest cost -- far from a false alarm, near enough that a hang costs minutes
+LOAD_WATCHDOG = 600                # GGUF header + tokenizer + 60 GB of weights
+PHASE_WATCHDOG = 240 if LEVEL == "short" else 420
 CHECK = 32                       # steps compared after every rollback (C12: 32 passi)
 DLIM, GAPLIM = 2e-2, 5e-2        # C12 limits
 CACHE_LIM = 0.0                  # slots no `verify` ever wrote: bit-identical, nothing more
@@ -297,6 +326,7 @@ def battery(model, ids, rounds, do_chaos, say):
     """`rounds` verify+rollback rounds, then the C12 checks of the module docstring: the
     32 greedy steps of both paths (free), the cache slot by slot, and `verify` against
     `decode` on one and the same state. Returns True when the gates hold."""
+    say(f"[gemma4] len {len(ids)} start {time.strftime('%T')}", flush=True)
     rng = random.Random(SEED + len(ids))              # the same draws on both ranks
     pool = ids[:4096]                                 # draft from real token ids
     L0 = len(ids)
@@ -377,6 +407,40 @@ def battery(model, ids, rounds, do_chaos, say):
     return cache_ok and tok_ok and same_state(model, ids, pool, rng, say)
 
 
+def arm(seconds):
+    """Re-arm the process watchdog. `faulthandler`'s timer lives on a C thread of its own, so
+    it fires even with the main thread stuck inside a backend call: it prints the stack of
+    every thread and aborts. Every phase re-arms it, so a pending timer is one phase's budget
+    and "no line for twenty minutes" (S31-6) becomes a stack naming the call that never
+    returned. Only `main` arms it -- a CPU test that imports this module must not leave a
+    timer running in its pytest process."""
+    faulthandler.dump_traceback_later(seconds, exit=True)
+
+
+def warm_collectives(tp, n: int, say):
+    """Run both TP collectives once, with `pynference.parallel`'s persistent buffers already
+    sized for the largest message the battery sends (`verify` gathers `spec_max` rows of
+    vocab/world logits), while the GPUs still hold a few MB instead of the weights.
+
+    The `onecclAllGather ... UR_RESULT_ERROR_OUT_OF_RESOURCES` deaths of S31-2/S31-4 and the
+    silent hang of S31-6 all hit the **first** collective after the load: oneCCL registers
+    every new buffer address for GPU-to-GPU access (see the comment on `TP._buf`), and asking
+    the backend for that much room when the device is full is exactly where it gives out or
+    sleeps forever. A buffer that already exists cannot ask again -- `TP._buf` only grows --
+    so the real collectives then only ever copy into a registered address. No-op at world 1."""
+    if tp.world < 2:
+        return
+    for dt in (torch.float32, torch.float16):      # both dtypes the model gathers/reduces
+        a = torch.zeros(n, dtype=dt, device=tp.device)
+        tp.all_reduce(a)
+        tp.all_gather(a)
+        del a
+    tp.barrier()
+    torch.xpu.synchronize(tp.device)
+    say(f"[gemma4] collectives warmed ({n} elems/rank, fp32+fp16) {time.strftime('%T')}",
+        flush=True)
+
+
 def timed(fn, dev, n=30, warm=3):
     """Seconds per call, after a warm-up (kernel compile, autotune)."""
     for _ in range(warm):
@@ -430,24 +494,49 @@ def main():
     ever reached through `forward`, which carries the decorator, and the TP buffers
     (`parallel.TP._bufs`) are created on first use -- a buffer born as an inference
     tensor cannot be written in place outside the mode (the S31-2 job failure)."""
+    # the outer `timeout` of a job sends SIGTERM: dump where every rank was instead of
+    # leaving a bare "Received 15 death signal" in torchrun's own log (S31-6). `chain=True`
+    # is not optional: with the default (False) the handler replaces the terminate action,
+    # the dump is printed and the process **survives** the kill (measured, scratch/fh_sig.py)
+    faulthandler.register(signal.SIGTERM, all_threads=True, chain=True)
+    arm(LOAD_WATCHDOG)
     tp = TP()
     say = (lambda *a, **k: None) if not tp.is_main else print
     say(f"[gemma4] ranks up, loading {MODEL} {time.strftime('%T')}", flush=True)
     g = GGUFFile(MODEL)
     tok = load_tokenizer(g)
+    n = max(T_SAME) * (int(g.tensors["token_embd.weight"].shape[1]) // max(tp.world, 1))
+    warm_collectives(tp, n, say)                     # while the GPUs are still empty
     model = load_model(g, tp, max_ctx=8192)
     model.fast_decode, model.use_graph = True, False   # the plain fused decode path
-    say(f"[gemma4] level={LEVEL} window={model.cfg.window} spec_max={model.spec_max} "
-        f"cache={model.kv_bytes() / 2 ** 30:.1f}GiB load={model.load_seconds:.0f}s "
-        f"{time.strftime('%T')}", flush=True)
+    say(f"[gemma4] level={LEVEL} lengths={LENGTHS} window={model.cfg.window} "
+        f"spec_max={model.spec_max} cache={model.kv_bytes() / 2 ** 30:.1f}GiB "
+        f"load={model.load_seconds:.0f}s {time.strftime('%T')}", flush=True)
+
+    # the two S31-6 defences in one place: give the loader's cached blocks back, then run
+    # the first real steps (and so the first gather of the head) on the smallest prompt
+    torch.xpu.synchronize(tp.device)
+    torch.xpu.empty_cache()
+    arm(PHASE_WATCHDOG)
+    model.reset()
+    model.forward(prompt_ids(tok, 5))
+    torch.xpu.synchronize(tp.device)
+    say(f"[gemma4] warm-up ok {time.strftime('%T')}", flush=True)
+
+    # the timings come first: they are ~30 s, and a window that later loses the battery to
+    # the backend (S31-4, S31-6) still leaves c(T) behind. Only for the full set, so a
+    # resume of a few lengths does not re-measure (and re-print) them.
+    if LEVEL == "full" and LENGTHS == FULL_LENGTHS:
+        arm(PHASE_WATCHDOG)
+        timings(model, prompt_ids(tok, 1024), tp, say)
 
     chaos_len = 1023 if 1023 in LENGTHS else LENGTHS[len(LENGTHS) // 2]
     ok = True
     for L in LENGTHS:
+        arm(PHASE_WATCHDOG)
         ok = battery(model, prompt_ids(tok, L), ROUNDS, L == chaos_len, say) and ok
         say(f"[gemma4] len {L} done {time.strftime('%T')}", flush=True)
-    if LEVEL == "full":
-        timings(model, prompt_ids(tok, 1024), tp, say)
+    faulthandler.cancel_dump_traceback_later()       # nothing pending while it reports
     if not ok:
         raise SystemExit("C12 violations: see the RES lines above")
     say("ALL OK", flush=True)

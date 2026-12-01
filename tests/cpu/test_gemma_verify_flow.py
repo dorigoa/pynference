@@ -266,6 +266,18 @@ def test_chaos_replays_bit_for_bit_and_only_moves_one_element():
     assert float(snap[0][0][0, (n_past - 3) % WINDOW, 0]) == ref   # the value is still there
 
 
+def _fn(name):
+    src = (ROOT / "tests" / "gpu" / "_gemma_verify_worker.py").read_text(encoding="utf-8")
+    return next(n for n in ast.parse(src).body
+                if isinstance(n, ast.FunctionDef) and n.name == name)
+
+
+def _calls(node, name):
+    """The lines where `name(...)` is called inside `node`, plain or as an attribute."""
+    return [n.lineno for n in ast.walk(node) if isinstance(n, ast.Call)
+            and (getattr(n.func, "id", None) == name or getattr(n.func, "attr", None) == name)]
+
+
 def test_the_worker_is_a_script_that_torchrun_can_run():
     """Job S31-5 lost a whole window this way: restructuring the worker dropped the
     `if __name__ == "__main__"` call, so `torchrun` imported the file, defined everything
@@ -281,3 +293,57 @@ def test_the_worker_is_a_script_that_torchrun_can_run():
     called = {n.func.id for n in ast.walk(guards[0])
               if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert "main" in called, "the __main__ guard must call main()"
+
+
+def test_the_watchdog_is_a_c_timer_armed_once_per_phase():
+    """Job S31-6 lost a window to a collective that never returned: 24 minutes of silence,
+    then the job's own `timeout` and a bare "Received 15 death signal" -- no stack, no
+    length, nothing to read. `arm` is the defence, and only the C-level faulthandler timer
+    counts: it runs on a thread of its own, so it fires even with the main thread blocked
+    inside a backend call, and it exits (verified: it prints `Timeout (h:mm:ss)!`, the
+    stacks of every thread, and exits 1). A Python `threading.Timer` would be at the mercy
+    of the GIL, i.e. of the very call that is stuck."""
+    assert _calls(_fn("arm"), "dump_traceback_later"), \
+        "the watchdog must be faulthandler's C timer, not a Python thread"
+    m = _fn("main")
+    assert len(_calls(m, "arm")) >= 3, "arm the watchdog per phase: load, timings, lengths"
+    assert _calls(m, "cancel_dump_traceback_later"), "no timer may outlive the report"
+    assert _calls(m, "register"), "a SIGTERM from the job's timeout must also dump"
+
+
+def test_the_collectives_are_warmed_before_the_weights_load():
+    """All three batteries that measured nothing (S31-2, S31-4: `onecclAllGather
+    ... OUT_OF_RESOURCES`; S31-6: a hang) died on the **first** collective after the 60 GB
+    load, where oneCCL has to register a fresh buffer address on a full device. So the
+    collectives run -- and `TP._buf` sizes its persistent buffers at the widest message the
+    battery sends -- while the GPUs are still empty, and the loader's cached blocks are
+    handed back before the first real step."""
+    m = _fn("main")
+    warm, load = _calls(m, "warm_collectives"), _calls(m, "load_model")
+    assert warm and load and min(warm) < min(load), \
+        "warm_collectives must run before load_model: after it, the device is full"
+    assert _calls(_fn("warm_collectives"), "all_gather"), \
+        "the collective that died is the gather of the head: warm it too"
+    assert _calls(m, "empty_cache"), "give the loader's blocks back before the first step"
+
+
+def test_the_battery_announces_the_length_it_is_starting():
+    """One silent length is what made S31-6 unrerunnable-by-parts: the log could only say
+    "the first thing it ever did did not return". `battery` prints its length first, so a
+    run that dies says *which* one died and the job reruns only that."""
+    m = FakeGemma()
+    say, lines = _say()
+    assert w.battery(m, _ids(12), 2, False, say) is True, "\n".join(lines)
+    assert lines[0].startswith("[gemma4] len 12 start"), lines[:3]
+
+
+def test_a_resume_can_run_only_the_lengths_that_are_missing(monkeypatch):
+    """`GEMMA_VERIFY_LENGTHS` lets a job rerun in fresh processes the lengths a dead attempt
+    left without a `RES` line, keeping what was already measured (7 lengths, one load: a
+    hang in one of them should not cost the other six)."""
+    for val, want in (("", w.FULL_LENGTHS), ("1023", [1023]), ("1500", [1500]),
+                      ("1020,1023, 1024", [1020, 1023, 1024])):
+        monkeypatch.setenv("GEMMA_VERIFY_LENGTHS", val)
+        got = w.lengths_from_env(w.FULL_LENGTHS)
+        assert got == want and got is not w.FULL_LENGTHS     # a copy: nobody mutates the list
+    assert w.LOAD_WATCHDOG >= 240 and w.PHASE_WATCHDOG >= 240   # far above an honest phase

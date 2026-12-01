@@ -1,0 +1,42 @@
+== start 16:45:46
+== verify battery exit 124 (try 1, 17:10:47)
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 16:45:48
+[gemma4] level=full window=1024 spec_max=8 cache=0.7GiB load=15s 16:46:04
+Traceback (most recent call last):
+== NO RESULT: the battery ran no round at all
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 165150 got signal: 15
+== canary gemma4 exit 0 (17:12:03)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (17:11:18)
+== regress gemma4: ppl 17:11:18
+== ppl exit 0 (17:12:03)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 20.4s)
+chat-it: max |dp| 0.00e+00 over top-10
+chat-en: max |dp| 0.00e+00 over top-10
+code: max |dp| 0.00e+00 over top-10
+raw: max |dp| 0.00e+00 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (17:16:50)
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+257 passed, 7 skipped, 1 warning in 285.80s (0:04:45)
+ 17:16:50 up  6:30,  3 users,  load average: 2.34, 1.81, 2.72
+total 12
+-rw-rw-r-- 1 alvise alvise  818 Dec  1 17:12 canary.log
+-rw-rw-r-- 1 alvise alvise 4078 Dec  1 17:10 gemma-verify.log
+-rw-rw-r-- 1 alvise alvise  753 Dec  1 17:16 pytest-gpu.log
+== end 17:16:50
