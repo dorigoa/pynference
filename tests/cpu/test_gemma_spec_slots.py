@@ -9,7 +9,7 @@ overwrote, which is inside its window."""
 import torch
 
 from pynference.kernels import kv_key_pos
-from pynference.models.gemma4 import spec_restore, spec_slots
+from pynference.models.gemma4 import ring_restore, spec_restore, spec_slots
 
 
 def _verify_rollback(n_past: int, W: int, T: int, n: int):
@@ -69,3 +69,53 @@ def test_two_verifies_in_a_row():
     k2 = spec_restore(pos2, n2)
     cache[:, s2[k2]] = saved2[:, k2]
     assert torch.equal(cache[0, :, 0], kv_key_pos(n2, W, W, "cpu").to(torch.int64))
+
+
+def _ring_restore_slices():
+    """Every (W, pos0, T, n) the model can hit: yields the triples and the rows they must cover."""
+    for W in (4, 8, 16, 1024):
+        for pos0 in (0, 1, 3, 7, 8, 9, 15, 16, 1022, 1024, 1027, 2049):
+            for T in (2, 3, 8):
+                if T > W:
+                    continue
+                for n in range(pos0 + 1, pos0 + T + 1):
+                    yield W, pos0, T, n, ring_restore(pos0, n - pos0, T, W)
+
+
+def test_ring_restore_triples_are_the_rejected_rows():
+    """The triples are what `Gemma4.rollback` copies: plain in-ring slices (at most two,
+    since T <= 8 < window), covering exactly the slots of positions n .. pos0+T-1."""
+    for W, pos0, T, n, tr in _ring_restore_slices():
+        rejected = list(range(n, pos0 + T))
+        assert sum(b - a for a, b, _ in tr) == len(rejected)
+        for a, b, s in tr:
+            assert 0 <= a < b <= W, (W, pos0, T, n, tr)          # a whole slice inside the ring
+            assert b - a <= T
+            for k in range(b - a):
+                # column a+k is the slot of the position whose saved row is s+k
+                assert (pos0 + s + k) % W == a + k, (W, pos0, T, n, tr)
+        cols = sorted(c for a, b, _ in tr for c in range(a, b))
+        assert cols == sorted((pos0 + i) % W for i in range(n - pos0, T)), (W, pos0, T, n, tr)
+        if len(tr) == 2:                                          # only at a wrap
+            assert tr[0][1] == W and tr[1][0] == 0 and tr[0][2] < tr[1][2]
+
+
+def test_ring_restore_empty_keeps_everything():
+    assert ring_restore(100, 8, 8, 1024) == []                    # n == pos0 + T: nothing rejected
+    assert ring_restore(100, 4, 4, 1024) == []
+    assert ring_restore(100, 8, 8, 4) == []
+
+
+def test_rollback_with_slices_leaves_an_exact_cache():
+    """Same as `test_ring_is_exact_after_rollback`, but restoring with the two slices
+    `Gemma4.rollback` really uses instead of an index tensor."""
+    for W, pos0, T, n, tr in _ring_restore_slices():
+        pos = torch.arange(pos0, pos0 + T)
+        cache = kv_key_pos(pos0, W, W, "cpu").to(torch.int64)[None, :, None].clone()
+        slots = spec_slots(pos, W)
+        saved = cache[:, slots].clone()
+        cache[:, slots] = pos[None, :, None]
+        for a, b, s in tr:
+            cache[:, a:b] = saved[:, s:s + b - a]
+        want = kv_key_pos(n, W, W, "cpu").to(torch.int64)
+        assert torch.equal(cache[0, :, 0], want), (W, pos0, T, n)

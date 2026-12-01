@@ -122,6 +122,18 @@ def spec_restore(pos: torch.Tensor, n: int) -> torch.Tensor:
     return pos >= n
 
 
+def ring_restore(pos0: int, keep: int, T: int, window: int):
+    """The cache columns `rollback(n)` copies back, as `(start, stop, saved_from)` triples:
+    the ring rows of the rejected positions `pos0+keep … pos0+T-1` are consecutive, so a
+    restore is at most two slice copies (the ring wraps at most once, T <= spec_max < window)."""
+    n = T - keep
+    if n <= 0:
+        return []
+    start = (pos0 + keep) % window
+    first = min(n, window - start)
+    return [(start, start + first, keep)] + ([(0, n - first, keep + first)] if n > first else [])
+
+
 class _Layer:
     pass
 
@@ -157,6 +169,7 @@ class Gemma4:
         self.load_seconds = time.time() - t0
         self.fast_decode = True        # fused Triton kernels for single tokens
         self.use_graph = False         # capture the decode step as an XPUGraph
+        self.hidden_hook = None        # C11: f(tokens, hidden [T, D], pos0), set by the MTP drafters
         self.reset()
         self._init_decode()
         self._init_verify()
@@ -339,6 +352,8 @@ class Gemma4:
             for il in range(self.cfg.n_layer):
                 x = self._layer(il, x, pos, pos0)
             self.n_past += len(part)
+            if self.hidden_hook is not None:      # C11: one call per piece, every row normed
+                self.hidden_hook(part, rms_norm(x, self.output_norm, self.cfg.eps), pos0)
             if all_logits:
                 outs.append(self.logits(x))
         self.last_hidden = rms_norm(x[-1:], self.output_norm, self.cfg.eps)   # C11: [1, D]
@@ -440,6 +455,8 @@ class Gemma4:
             self._graph.replay()
             out = self._graph_out
         self.n_past += 1
+        if self.hidden_hook is not None:          # C11: the single token just added
+            self.hidden_hook([token], self.last_hidden, pos)
         return out[0]
 
     # ---- verify: T rows in one pass, `forward` for a speculative block (C11) ----
@@ -526,7 +543,37 @@ class Gemma4:
         out = self._verify_body()
         self.n_past += T
         self._vmark = (pos0, T)
+        # no hidden_hook here (C11): after a rollback only the kept rows are real, and the
+        # drafter resyncs itself with accept()
         return out
+
+    @torch.inference_mode()
+    def rollback(self, n: int) -> None:
+        """C11: bring the context back to `n` tokens, right after a `verify` that started at
+        `pos0` and wrote T rows (so `pos0 + 1 <= n <= pos0 + T`). Sliding layers get their
+        saved rows back for the rejected positions -- a ring slot is read again by every later
+        position, so a rejected row would otherwise be read as the position it overwrote (3.7).
+        Full layers need nothing: a row past `n_past` is never read. `n == n_past` does nothing."""
+        mark = self._vmark
+        if mark is None:
+            raise ValueError("rollback is only allowed right after verify")
+        pos0, T = mark
+        if self.n_past != pos0 + T:
+            self._vmark = None
+            raise ValueError("rollback is only allowed right after verify, before any other step")
+        if not pos0 + 1 <= n <= pos0 + T:
+            raise ValueError(f"rollback needs {pos0 + 1} <= n <= {pos0 + T}, got {n}")
+        self._vmark = None
+        if n < pos0 + T:                # rows of positions >= n were rejected
+            ranges = ring_restore(pos0, n - pos0, T, self.cfg.window)
+            for il, L in enumerate(self.layers):
+                if not L.swa:
+                    continue
+                kc, vc = self.cache[il]
+                for a, b, s in ranges:
+                    kc[:, a:b] = self._vsav_k[il][:, s:s + b - a]
+                    vc[:, a:b] = self._vsav_v[il][:, s:s + b - a]
+        self.n_past = n
 
     def _capture(self):
         dev = self.tp.device
