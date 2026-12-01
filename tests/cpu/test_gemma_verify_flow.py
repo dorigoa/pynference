@@ -325,6 +325,24 @@ def test_the_collectives_are_warmed_before_the_weights_load():
     assert _calls(_fn("warm_collectives"), "all_gather"), \
         "the collective that died is the gather of the head: warm it too"
     assert _calls(m, "empty_cache"), "give the loader's blocks back before the first step"
+    warm = [n for n in ast.walk(m) if isinstance(n, ast.Try)      # the call must sit in a try
+            and any(isinstance(c, ast.Expr) and isinstance(c.value, ast.Call)
+                    and getattr(c.value.func, "id", None) == "warm_collectives"
+                    for c in n.body)]                             # ...with a handler
+    assert warm and warm[0].handlers, \
+        "a warm-up that raises must not end the run: it exists to save the window (S31-7)"
+
+
+def test_the_warm_up_never_calls_the_device_barrier():
+    """Job S31-7 lost the window to its own defence: `tp.barrier()` (a `dist.barrier()` on
+    the xccl group) died on rank1 with `UR_RESULT_ERROR_DEVICE_LOST` in 22 of 23 attempts and
+    in the short battery too, while the `all_reduce`/`all_gather` right before it passed.
+    Nothing else in the codebase ever barriers that group -- `TP.barrier` has no other caller
+    in `pynference/` or `tests/` -- so this harness is the only thing that can hit it, and a
+    GPU job is far too expensive a place to discover it. `synchronize` is enough: both ranks
+    run the same sequence."""
+    for name in ("warm_collectives", "same_state", "battery", "main"):
+        assert not _calls(_fn(name), "barrier"), f"{name} must not call tp.barrier()"
 
 
 def test_the_battery_announces_the_length_it_is_starting():

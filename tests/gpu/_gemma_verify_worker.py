@@ -427,16 +427,23 @@ def warm_collectives(tp, n: int, say):
     every new buffer address for GPU-to-GPU access (see the comment on `TP._buf`), and asking
     the backend for that much room when the device is full is exactly where it gives out or
     sleeps forever. A buffer that already exists cannot ask again -- `TP._buf` only grows --
-    so the real collectives then only ever copy into a registered address. No-op at world 1."""
+    so the real collectives then only ever copy into a registered address. No-op at world 1.
+
+    **No `tp.barrier()` in here.** Job S31-7 added one and it is the only thing that died:
+    `dist.barrier()` on the xccl group failed on rank1 with `UR_RESULT_ERROR_DEVICE_LOST` (20)
+    in 22 of 23 attempts (and in the short battery of `pytest tests/gpu`, green in S31-6),
+    always with the two collectives right before it already finished. A device barrier is a
+    call the rest of the codebase never makes on the xccl group -- `parallel.TP.barrier` has
+    no other caller, so no other test or the canary ever exercised it -- and `synchronize`
+    gives the warm-up everything it needs (both ranks run the same sequence anyway)."""
     if tp.world < 2:
         return
     for dt in (torch.float32, torch.float16):      # both dtypes the model gathers/reduces
         a = torch.zeros(n, dtype=dt, device=tp.device)
         tp.all_reduce(a)
         tp.all_gather(a)
+        torch.xpu.synchronize(tp.device)           # per collective: never `tp.barrier()`
         del a
-    tp.barrier()
-    torch.xpu.synchronize(tp.device)
     say(f"[gemma4] collectives warmed ({n} elems/rank, fp32+fp16) {time.strftime('%T')}",
         flush=True)
 
@@ -506,7 +513,13 @@ def main():
     g = GGUFFile(MODEL)
     tok = load_tokenizer(g)
     n = max(T_SAME) * (int(g.tensors["token_embd.weight"].shape[1]) // max(tp.world, 1))
-    warm_collectives(tp, n, say)                     # while the GPUs are still empty
+    try:
+        warm_collectives(tp, n, say)                 # while the GPUs are still empty
+    except Exception as e:                           # a mitigation is never allowed to become
+        say(f"[gemma4] warm collectives FAILED {type(e).__name__}: {e} "
+            f"{time.strftime('%T')}", flush=True)    # the reason a window measures nothing:
+        torch.xpu.empty_cache()                      # S31-3 ran the whole battery with no
+                                                     # warm-up at all, so just carry on
     model = load_model(g, tp, max_ctx=8192)
     model.fast_decode, model.use_graph = True, False   # the plain fused decode path
     say(f"[gemma4] level={LEVEL} lengths={LENGTHS} window={model.cfg.window} "

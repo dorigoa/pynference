@@ -1,0 +1,129 @@
+== start 17:44:43, battery budget 55 min
+-- battery lengths='default(all 7)' start 17:44:43
+-- battery exit 1 (17:45:01)
+== no result for: 5 500 1000 1020 1023 1024 1500 (pass 1/3, 17:45:01)
+2026-12-01 17:44:53:(183803) |ERROR| [__safe_call_impl:51] [onecclAllReduce] caught std::exception: level_zero backend failed with error: 40 (UR_RESULT_ERROR_OUT_OF_RESOURCES)
+[rank1]: RuntimeError: level_zero backend failed with error: 39 (UR_RESULT_ERROR_OUT_OF_DEVICE_MEMORY)
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+-- battery lengths='5' start 17:45:01
+-- battery exit 1 (17:45:23)
+-- battery lengths='500' start 17:45:33
+-- battery exit 1 (17:46:02)
+-- battery lengths='1000' start 17:46:12
+-- battery exit 1 (17:46:35)
+-- battery lengths='1020' start 17:46:45
+-- battery exit 1 (17:47:07)
+-- battery lengths='1023' start 17:47:17
+-- battery exit 1 (17:47:45)
+-- battery lengths='1024' start 17:47:55
+-- battery exit 1 (17:48:25)
+-- battery lengths='1500' start 17:48:35
+-- battery exit 1 (17:49:04)
+== no result for: 5 500 1000 1020 1023 1024 1500 (pass 2/3, 17:49:14)
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+[rank1]: RuntimeError: level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+-- battery lengths='5' start 17:49:14
+-- battery exit 1 (17:49:37)
+-- battery lengths='500' start 17:49:47
+-- battery exit 1 (17:50:10)
+-- battery lengths='1000' start 17:50:20
+-- battery exit 1 (17:50:42)
+-- battery lengths='1020' start 17:50:52
+-- battery exit 1 (17:51:14)
+-- battery lengths='1023' start 17:51:24
+-- battery exit 1 (17:51:52)
+-- battery lengths='1024' start 17:52:02
+-- battery exit 1 (17:52:31)
+-- battery lengths='1500' start 17:52:41
+-- battery exit 1 (17:53:09)
+== no result for: 5 500 1000 1020 1023 1024 1500 (pass 3/3, 17:53:19)
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+[rank1]: RuntimeError: level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+-- battery lengths='5' start 17:53:19
+-- battery exit 1 (17:53:48)
+-- battery lengths='500' start 17:53:58
+-- battery exit 1 (17:54:20)
+-- battery lengths='1000' start 17:54:30
+-- battery exit 1 (17:54:58)
+-- battery lengths='1020' start 17:55:08
+-- battery exit 1 (17:55:37)
+-- battery lengths='1023' start 17:55:47
+-- battery exit 1 (17:56:16)
+-- battery lengths='1024' start 17:56:26
+-- battery exit 1 (17:56:54)
+-- battery lengths='1500' start 17:57:04
+-- battery exit 1 (17:57:32)
+== NO RESULT for len 5
+== NO RESULT for len 500
+== NO RESULT for len 1000
+== NO RESULT for len 1020
+== NO RESULT for len 1023
+== NO RESULT for len 1024
+== NO RESULT for len 1500
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:44:45
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:45:04
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:45:36
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:46:14
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:46:47
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:47:19
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:47:58
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:48:38
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:49:16
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:49:49
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:50:22
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:50:55
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:51:27
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:52:05
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:52:44
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:53:22
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:54:00
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:54:32
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:55:11
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:55:50
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:56:28
+[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:57:06
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+[rank1]: Traceback (most recent call last):
+[rank1]: RuntimeError: level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+[rank1]: Traceback (most recent call last):
+[rank1]: RuntimeError: level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+== battery summary: 0 of 7 lengths reported (17:57:42)
+== canary gemma4 exit 0 (17:58:45)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (17:58:21)
+== regress gemma4: ppl 17:58:21
+== ppl exit 0 (17:58:45)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 8.1s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 1 (18:02:56)
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+1 failed, 256 passed, 7 skipped, 1 warning in 249.57s (0:04:09)
+ 18:02:56 up  7:16,  3 users,  load average: 1.31, 1.67, 3.87
+total 148
+-rw-rw-r-- 1 alvise alvise    818 Dec  1 17:58 canary.log
+-rw-rw-r-- 1 alvise alvise 132184 Dec  1 17:57 gemma-verify.log
+-rw-rw-r-- 1 alvise alvise   7884 Dec  1 18:02 pytest-gpu.log
+== end 18:02:56 job_rc=1
