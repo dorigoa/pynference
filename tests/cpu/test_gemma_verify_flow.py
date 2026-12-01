@@ -355,6 +355,21 @@ def test_the_battery_announces_the_length_it_is_starting():
     assert lines[0].startswith("[gemma4] len 12 start"), lines[:3]
 
 
+def test_the_verdict_comes_before_the_stopwatch():
+    """Job S31-8 was killed from **outside** (both ranks healthy: warm-up, load and warm-up
+    steps done, no CCL error, and the job's own bash died with its torchrun, since the
+    `echo` after `timeout` never ran) 8 s into `timings`, which used to sit before the
+    battery. One model load buys both phases, so their order is what a short window leaves
+    behind: `battery` prints a `RES len=L` per length and must come first, while `timings`
+    is the phase losing which closes no question (c(2)/c(4)/c(8) are already in the report
+    from S31-3)."""
+    m = _fn("main")
+    bat, tim = _calls(m, "battery"), _calls(m, "timings")
+    assert bat and tim, "main must run both the battery and the timings"
+    assert max(bat) < min(tim), \
+        "the battery must run before the timings: a window cut short keeps the C12 verdict"
+
+
 def test_a_resume_can_run_only_the_lengths_that_are_missing(monkeypatch):
     """`GEMMA_VERIFY_LENGTHS` lets a job rerun in fresh processes the lengths a dead attempt
     left without a `RES` line, keeping what was already measured (7 lengths, one load: a

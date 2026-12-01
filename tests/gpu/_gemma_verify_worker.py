@@ -40,7 +40,10 @@ weights are resident (the oneCCL deaths of S31-2/S31-4 and the silent hang of S3
 hit the *first* collective after the load), and `arm` re-arms a `faulthandler` watchdog
 per phase, so a collective that never returns prints the stacks of every thread and dies
 instead of sitting silent until the job's own `timeout` kills it (S31-6: 24 minutes of
-nothing, exit 124, no clue in the log).
+nothing, exit 124, no clue in the log). A third one costs nothing: the battery runs
+**before** `timings`, so a window that gets cut short still carries the C12 verdict for
+the lengths it covered, and loses only the milliseconds (S31-8 was SIGTERMed from outside
+8 s into the timings, with a healthy run behind it and no result in front of it).
 
 Run only inside a GPU job (2.4).
 """
@@ -536,19 +539,24 @@ def main():
     torch.xpu.synchronize(tp.device)
     say(f"[gemma4] warm-up ok {time.strftime('%T')}", flush=True)
 
-    # the timings come first: they are ~30 s, and a window that later loses the battery to
-    # the backend (S31-4, S31-6) still leaves c(T) behind. Only for the full set, so a
-    # resume of a few lengths does not re-measure (and re-print) them.
-    if LEVEL == "full" and LENGTHS == FULL_LENGTHS:
-        arm(PHASE_WATCHDOG)
-        timings(model, prompt_ids(tok, 1024), tp, say)
-
+    # The C12 verdict first, the milliseconds last. S31-8 is why: the whole job (bash
+    # included, since the `echo` after `timeout` never ran) was SIGTERMed from outside 8 s
+    # into `timings` -- ranks warmed, weights loaded, warm-up steps done, no CCL error -- and
+    # a window that had everything needed to answer C12 came back with neither, for a number
+    # (c(T)) S31-3 had already measured. `battery` prints `RES len=L` per length, so a short
+    # window now leaves the verdict for every length it covered; timings is the one thing
+    # losing which closes no question. Only for the full set, so a resume of a few lengths
+    # does not re-measure (and re-print) them. It stays before the `raise` below: a C12 red
+    # should still say what `verify` costs.
     chaos_len = 1023 if 1023 in LENGTHS else LENGTHS[len(LENGTHS) // 2]
     ok = True
     for L in LENGTHS:
         arm(PHASE_WATCHDOG)
         ok = battery(model, prompt_ids(tok, L), ROUNDS, L == chaos_len, say) and ok
         say(f"[gemma4] len {L} done {time.strftime('%T')}", flush=True)
+    if LEVEL == "full" and LENGTHS == FULL_LENGTHS:
+        arm(PHASE_WATCHDOG)
+        timings(model, prompt_ids(tok, 1024), tp, say)
     faulthandler.cancel_dump_traceback_later()       # nothing pending while it reports
     if not ok:
         raise SystemExit("C12 violations: see the RES lines above")
