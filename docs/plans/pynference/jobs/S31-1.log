@@ -1,0 +1,13 @@
+== start 13:57:33
+== tests/gpu/test_attn_verify.py exit 0 (13:57:41)
+.................                                                        [100%]
+17 passed in 7.66s
+17 passed in 7.66s
+== tests/gpu/test_kernels.py exit 0 (13:57:48)
+...............                                                          [100%]
+15 passed in 5.78s
+ 13:57:48 up  3:11,  3 users,  load average: 8.57, 10.90, 10.34
+total 8
+-rw-rw-r-- 1 alvise alvise 99 Dec  1 13:57 attn-verify.log
+-rw-rw-r-- 1 alvise alvise 99 Dec  1 13:57 kernels.log
+== end 13:57:48
