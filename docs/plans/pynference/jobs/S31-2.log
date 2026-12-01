@@ -1,0 +1,46 @@
+== start 14:42:31
+== verify battery exit 1 (14:46:21)
+[gemma4] level=full window=1024 spec_max=8 load=184s 14:45:38
+2026-12-01 14:46:10:(102590) |ERROR| [__safe_call_impl:51] [onecclAllGather] caught std::exception: level_zero backend failed with error: 40 (UR_RESULT_ERROR_OUT_OF_RESOURCES)
+[rank0]: Traceback (most recent call last):
+[rank0]: RuntimeError: level_zero backend failed with error: 40 (UR_RESULT_ERROR_OUT_OF_RESOURCES)
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+------------------------------------------------------------
+Root Cause (first observed failure):
+[0]:
+  time      : 2026-12-01_14:46:20
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 102590) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+== canary gemma4 exit 0 (14:47:19)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (14:46:55)
+== regress gemma4: ppl 14:46:55
+== ppl exit 0 (14:47:19)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 8.9s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 1 (14:51:32)
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+1 failed, 256 passed, 7 skipped, 1 warning in 251.96s (0:04:11)
+ 14:51:32 up  4:05,  3 users,  load average: 3.12, 3.45, 7.17
+total 20
+-rw-rw-r-- 1 alvise alvise  817 Dec  1 14:47 canary.log
+-rw-rw-r-- 1 alvise alvise 7444 Dec  1 14:46 gemma-verify.log
+-rw-rw-r-- 1 alvise alvise 8149 Dec  1 14:51 pytest-gpu.log
+== end 14:51:32

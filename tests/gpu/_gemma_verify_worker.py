@@ -184,7 +184,12 @@ def timings(model, ids, tp, say):
             f"   c({T}) = {dt_v / dt_dec:4.2f}", flush=True)
 
 
+@torch.inference_mode()
 def main():
+    """Whole battery under `inference_mode`, the production regime: `decode` is only
+    ever reached through `forward`, which carries the decorator, and the TP buffers
+    (`parallel.TP._bufs`) are created on first use -- a buffer born as an inference
+    tensor cannot be written in place outside the mode (the S31-2 job failure)."""
     tp = TP()
     say = (lambda *a, **k: None) if not tp.is_main else print
     g = GGUFFile(MODEL)
