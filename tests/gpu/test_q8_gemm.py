@@ -56,15 +56,21 @@ def test_gemm_matches_fp32(n, k, m):
 
 @pytest.mark.parametrize("n,k", SMALL)
 def test_gemm_all_m_and_non_contiguous(n, k):
-    """Every M from 1 to 8, and an x that is a row slice of a bigger buffer."""
+    """Every M from 1 to 8, on a row slice and on a strided (non-contiguous) x.
+
+    `big[:m]` is a prefix slice, so it stays contiguous and shares `big`'s
+    storage; `wide[:m, :k]` has a row stride of k + 7, so only `gemm`'s
+    `x.contiguous()` makes it usable.
+    """
     lin = _q8_linear(n, k, 2)
     try:
         big = torch.randn(9, k, device=DEV)
+        wide = torch.randn(9, k + 7, device=DEV)
         for m in range(1, 9):
-            x = big[:m]
-            assert not x.is_contiguous() or m == 9
-            err = _rel_err(lin.gemm(x), x, lin)
-            assert err <= REL_TOL, f"{n}x{k} M={m}: rel err {err:.2e}"
+            for x in (big[:m], wide[:m, :k]):
+                err = _rel_err(lin.gemm(x), x, lin)
+                assert err <= REL_TOL, f"{n}x{k} M={m}: rel err {err:.2e}"
+        assert not wide[:4, :k].is_contiguous()     # the strided case really is one
         with pytest.raises(AssertionError):
             lin.gemm(torch.randn(9, k, device=DEV))
         with pytest.raises(AssertionError):
