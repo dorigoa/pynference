@@ -1,0 +1,53 @@
+== start 14:01:36, battery budget 30 min
+== preflight exit 0 (14:01:38): devices 2 [0.0, 0.0]
+-- battery lengths='default(all 5)' start 14:01:38
+-- battery exit 0 (192s, 15 new RES, 14:04:50)
+== CAPTURE 4 (of 4: T2, T3, T4, T8) STATIC 1 RES 15 (of 15: 5 lengths x 3 cases)
+== ALL OK: 1 attempt(s), red lines: 0, ranks OK: 2, ranks FAILED: 0
+== hidden delle 15 RES: min 0.0e+00, mediana 0.0e+00, max 1.9e-02 (DLIM 2e-02, non è un gate)
+[gvg] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 14:01:40
+[gvg] level=full lengths=[5, 1020, 1023, 1024, 1500] cases=['T2/g2', 'T3/g3', 'T2/g3pad'] steps=32 time=True window=1024 spec_max=8 max_ctx=8192 graphs=(2, 3) load=73s 14:02:54
+[gvg] warm-up ok, graphs [] ag_out (18446697185497055232, 1048576) 14:03:04
+[gvg] capture: verify_graph_ts=(2, 3), verify graphs at start [], decode graph: False 14:03:04
+CAPTURE T=2 pick=2 graph=True  the capturing step    362.3 ms  the next one 161.30 ms -> OK
+CAPTURE T=3 pick=3 graph=True  the capturing step    323.5 ms  the next one 166.36 ms -> OK
+CAPTURE T=4 pick=None graph=False  the capturing step    182.3 ms  the next one 179.30 ms -> OK
+CAPTURE T=8 pick=None graph=False  the capturing step    222.9 ms  the next one 215.12 ms -> OK
+CAPTURE pick at pos0=max_ctx-1 [(2, None), (3, None), (4, None), (8, None)] (all None: the guard) and at max_ctx-4 [(2, 2), (3, 3), (4, None), (8, None)] (the control), graphs now [2, 3] -> OK
+AGOUT before the first capture (18446697185497055232, 1048576), after (18446697185505443840, 2097152)
+STATIC the rows handed out were rewritten in place by the next replay, the copy kept the earlier ones -> OK
+RES len=5 T2/g2 kept=1 pos0=5 | rows dmax 0.0e+00 gapmin 0.419 tok 2/2 bit 2/2 | hidden 0.0e+00 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> OK
+RES len=5 T3/g3 kept=0 pos0=5 | rows dmax 0.0e+00 gapmin 0.991 tok 3/3 bit 3/3 | hidden 0.0e+00 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> OK
+RES len=5 T2/g3pad kept=1 pos0=5 | rows dmax 2.3e-03 gapmin 0.419 tok 2/2 bit 0/2 | hidden 1.3e-02 | steps dmax 2.0e-02 tok 32/32 bit 0/32 -> OK
+[gvg] len 5 done 14:03:25
+RES len=1020 T2/g2 kept=0 pos0=1020 | rows dmax 0.0e+00 gapmin 1.000 tok 2/2 bit 2/2 | hidden 0.0e+00 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> OK
+RES len=1020 T3/g3 kept=1 pos0=1020 | rows dmax 0.0e+00 gapmin 0.916 tok 3/3 bit 3/3 | hidden 0.0e+00 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> OK
+RES len=1020 T2/g3pad kept=0 pos0=1020 | rows dmax 6.3e-03 gapmin 1.000 tok 2/2 bit 0/2 | hidden 1.2e-02 | steps dmax 3.9e-01 tok 32/32 bit 0/32 -> OK
+[gvg] len 1020 done 14:03:40
+RES len=1023 T2/g2 kept=0 pos0=1023 | rows dmax 0.0e+00 gapmin 1.000 tok 2/2 bit 2/2 | hidden 0.0e+00 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> OK
+RES len=1023 T3/g3 kept=1 pos0=1023 | rows dmax 0.0e+00 gapmin 1.000 tok 3/3 bit 3/3 | hidden 0.0e+00 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> OK
+RES len=1023 T2/g3pad kept=0 pos0=1023 | rows dmax 3.3e-03 gapmin 1.000 tok 2/2 bit 0/2 | hidden 1.9e-02 | steps dmax 2.4e-02 tok 32/32 bit 0/32 -> OK
+[gvg] len 1023 done 14:03:55
+RES len=1024 T2/g2 kept=0 pos0=1024 | rows dmax 0.0e+00 gapmin 1.000 tok 2/2 bit 2/2 | hidden 0.0e+00 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> OK
+RES len=1024 T3/g3 kept=2 pos0=1024 | rows dmax 0.0e+00 gapmin 1.000 tok 3/3 bit 3/3 | hidden 0.0e+00 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> OK
+RES len=1024 T2/g3pad kept=1 pos0=1024 | rows dmax 3.3e-03 gapmin 1.000 tok 2/2 bit 0/2 | hidden 1.3e-02 | steps dmax 2.7e-02 tok 32/32 bit 0/32 -> OK
+[gvg] len 1024 done 14:04:11
+RES len=1500 T2/g2 kept=1 pos0=1500 | rows dmax 0.0e+00 gapmin 0.255 tok 2/2 bit 2/2 | hidden 0.0e+00 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> OK
+RES len=1500 T3/g3 kept=0 pos0=1500 | rows dmax 0.0e+00 gapmin 0.178 tok 3/3 bit 3/3 | hidden 0.0e+00 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> OK
+RES len=1500 T2/g3pad kept=0 pos0=1500 | rows dmax 1.9e-03 gapmin 0.255 tok 2/2 bit 0/2 | hidden 1.6e-02 | steps dmax 3.5e-03 tok 32/32 bit 0/32 -> OK
+[gvg] len 1500 done 14:04:29
+TIME decode  : graph  34.30 ms/step  eager  40.76 ms/step
+TIME T=2      : graph  39.14 ms  eager  46.25 ms  saved  15.4%  c(graph) 1.14  c(eager) 1.13  pick=2  [the step that captured paid   362.3 ms, excluded]
+TIME T=3      : graph  45.09 ms  eager  46.51 ms  saved   3.1%  c(graph) 1.31  c(eager) 1.14  pick=3  [the step that captured paid   323.5 ms, excluded]
+TIME T=4      : graph  53.90 ms  eager  54.07 ms  saved   0.3%  c(graph) 1.57  c(eager) 1.33  pick=None  [the step that captured paid   182.3 ms, excluded]
+TIME T=8      : graph  91.01 ms  eager  90.93 ms  saved  -0.1%  c(graph) 2.65  c(eager) 2.23  pick=None  [the step that captured paid   222.9 ms, excluded]
+[gvg] the goal c(4) <= 1.60 is S31's and is gated in its battery; the c(graph) column above is what one speculative step costs on this path now
+[gvg] rank 1: capture, static, C12 all OK
+[gvg] rank 0: capture, static, C12 all OK
+ALL OK
+== battery summary: 5 of 5 lengths reported, 15 RES lines, 5 TIME lines (14:04:50)
+ 14:04:50 up 19:23,  3 users,  load average: 2.26, 5.81, 8.73
+total 12
+-rw-rw-r-- 1 alvise alvise 5987 Dec  2 14:04 gemma-graph.log
+-rw-rw-r-- 1 alvise alvise   21 Dec  2 14:01 preflight.log
+== end 14:04:50 job_rc=0
