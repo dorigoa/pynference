@@ -80,6 +80,30 @@ curl -s http://127.0.0.1:8090/v1/chat/completions -H 'Content-Type: application/
 (`--host 0.0.0.0` exposes the server on the LAN without any auth: at your own
 risk.)
 
+### Measuring speculation (`bench/spec_bench.py`)
+
+Every prompt of `tests/golden/spec_prompts.json` (the 6 of S29) is answered
+twice in the same process and the same model — token at a time, then with the
+drafter — and the two are compared token by token (they must be identical) and
+timed:
+
+```bash
+scripts/remote.sh 'torchrun --nproc_per_node=2 bench/spec_bench.py \
+    -m /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf --spec ngram --spec-k 3'
+```
+
+One JSON line per prompt (`tok_s_off`, `tok_s_on`, `speedup`, `drafted`,
+`accepted`, `steps`, `identical`, `first_diff`, `gap`) plus a summary line; the
+whole thing also goes to `-o FILE` (default `$PYI_JOB_OUT/spec_bench_<model>.json`).
+Options: `--spec ngram` (the drafter; `off` is not offered — the bench *is* the
+comparison), `--spec-k 3`, `--ctx 1024`, `--max-tokens 256`,
+`--decode graph|fused|torch`, `--warmup 1` (discarded runs of each measured
+run: the first block of a graph width pays its capture, so it is excluded
+unless you ask for it with `--warmup 0`). Greedy only. Goals: mean speedup
+≥ 1.5× on Gemma (≥ 1.3× on Qwen3.8-27B with MTP) and no prompt below 0.97×;
+they are read out, never enforced. Exit code 1 if a prompt was skipped or its
+two answers differ, 2 if the model cannot verify a block.
+
 ## Layout
 
 | Path | Content |
@@ -95,6 +119,7 @@ risk.)
 | `bench/ppl.py` | perplexity, same method as llama-perplexity |
 | `bench/compare_probs.py` | greedy tokens and top probabilities vs llama-server |
 | `bench/decode_profile.py` | decode time per token and per kernel |
+| `bench/spec_bench.py` | tokens/s with and without speculation, same answers (needs 2 GPUs) |
 | `scripts/regress.sh <model>` | regression vs llama.cpp golden (probabilities + ppl), 4 models (needs free GPUs) |
 | `scripts/verify_gemma4.sh` | full comparison with llama.cpp for Gemma (needs free GPUs) |
 
