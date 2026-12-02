@@ -470,6 +470,15 @@ def main(argv=None) -> int:
         if tp.is_main:
             print(json.dumps(rec, sort_keys=True), flush=True)
 
+    # the drafter's own counters, out of the measurements: `desync` (the MTP head of S33)
+    # is the first thing to look at when acceptance comes out below the reference's -- a
+    # head that lost the model's hidden state costs proposals, never correctness
+    dstats = {k: getattr(drafter, k) for k in ("steps", "desync")
+              if getattr(drafter, k, None) is not None}
+    if dstats:
+        say(f"[spec_bench] drafter {args.spec}: "
+            + ", ".join(f"{k} {v}" for k, v in sorted(dstats.items())), flush=True)
+
     out_path = args.out or os.path.join(os.environ.get("PYI_JOB_OUT", "."),
                                         f"spec_bench_{tag}.json")
     if tp.is_main:

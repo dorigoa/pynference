@@ -122,6 +122,30 @@ def test_the_head_file_option_reaches_the_pair(bench, monkeypatch):
     assert seen == {"kind": "ngram", "draft_model": "/x/mtp.gguf"}
 
 
+def test_a_drafter_that_counts_its_own_steps_says_so(bench, capsys, monkeypatch):
+    """S33 step 5: when our acceptance comes out below llama.cpp's, the first question is
+    whether the head was still holding the model's hidden state. `MTPDrafter` counts that
+    (`steps`, `desync`), so the bench has to print them -- out of the measurements, and only
+    for a drafter that counts (`NGramDrafter` has neither, and stays quiet)."""
+    real = sb.make_spec
+
+    def with_counters(kind, k, model, warn=lambda msg: None, draft_model=None):
+        drafter, controller = real(kind, k, model, warn, draft_model)
+        drafter.steps, drafter.desync = 42, 3
+        return drafter, controller
+
+    monkeypatch.setattr(sb, "make_spec", with_counters)
+    assert _run(bench)[0] == 0
+    lines = capsys.readouterr().out.splitlines()
+    said = [l for l in lines if "drafter ngram" in l]
+    assert len(said) == 1 and "steps 42" in said[0] and "desync 3" in said[0]
+
+
+def test_a_drafter_that_counts_nothing_prints_nothing(bench, capsys):
+    assert _run(bench)[0] == 0
+    assert not [l for l in capsys.readouterr().out.splitlines() if "drafter ngram" in l]
+
+
 # ---- what it does ----
 
 def test_both_answers_are_measured_on_the_same_prompt_in_one_process(bench, capsys):
