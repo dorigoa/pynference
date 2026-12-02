@@ -1,10 +1,13 @@
 """Speculative decoding, engine side (contract C13): the drafter interface, an
-n-gram drafter and the controller that picks k.
+n-gram drafter, the nextn (MTP) drafter that runs a model's own proposal head,
+and the controller that picks k.
 
-Nothing here touches a device or the clock: proposals come from the token ids
-the session already has and `SpecController` counts tokens, so both ranks of a
-tensor-parallel run propose and decide exactly the same things (3.4). The loop
-that drives them is `Session._generate_spec` in `engine.py` (contract C14).
+Nothing here reads the clock: n-gram proposals come from the token ids the
+session already has, `SpecController` counts tokens, and `MTPDrafter` takes the
+proposals off a logit both ranks share (its head `all_gather`s it) and then
+broadcasts them from rank 0, so both ranks of a tensor-parallel run propose and
+decide exactly the same things (3.4). The loop that drives them is
+`Session._generate_spec` in `engine.py` (contract C14).
 
 The n-gram search follows `bench/spec_sim.py` (plan S29 step 5), whose
 acceptance rates were measured on real generations: the longest suffix of the
@@ -15,6 +18,8 @@ the very end has nothing to propose, and matching the suffix with one token of
 room is the pending token echoing itself, not a prediction.
 """
 from __future__ import annotations
+
+import torch
 
 MIN_FOLLOW = 2      # tokens that must follow a match for it to propose anything
 KEEP = MIN_FOLLOW + 2   # occurrences kept per n-gram: enough to skip the ones
@@ -100,6 +105,107 @@ class NGramDrafter(Drafter):
                 if p + n <= limit:                 # enough room left to propose from
                     return hist[p + n:p + n + k]
         return []
+
+
+class MTPDrafter(Drafter):
+    """A nextn head as a drafter (contract C13, plan S33): `head.step(token, h, pos)`
+    returns the logits of the token following `token` and the hidden state for the step
+    after that, so `k` proposals are `k` steps that feed each other.
+
+    Two things make it different from the n-gram drafter, and they come from the head
+    reading the *target's* KV instead of its own (plan 3.7):
+
+    - every step of a cycle sits at the same position, the one of the pending token,
+      which is `model.n_past` while the block has not been verified yet;
+    - the head needs the target's post-norm hidden state of the last confirmed token
+      (`h`), which the engine never hands over: the drafter reads it off the model
+      (C11's `last_hidden`, plus `hidden_hook` for the tokens a `forward`/`decode`
+      adds, which `verify` does not report — `accept` picks the row itself).
+
+    Nothing is kept about the KV and nothing is rolled back: the target's cache *is*
+    the drafter's state, and `model.rollback` moves both. The proposals are the greedy
+    token of each step, broadcast from rank 0 (`tp.broadcast`) so the ranks cannot
+    diverge on a last bit of an otherwise identical logit (3.4). `steps` and `desync`
+    are counters for the report; a `desync` costs acceptance, never correctness — the
+    target verifies every proposal."""
+
+    def __init__(self, head, model=None, tp=None):
+        self.head = head
+        self.model = head.target if model is None else model
+        self.tp = head.tp if tp is None else tp
+        self.conf = 0                        # confirmed context length `h` was taken at
+        self.h: torch.Tensor | None = None   # [1, D] hidden of its last token
+        self._hook_h: torch.Tensor | None = None
+        self._hook_pos = -1                  # position that hidden belongs to
+        self._prev_hook = getattr(self.model, "hidden_hook", None)
+        self.steps = 0        # head steps run
+        self.desync = 0       # confirms/proposals the model state did not line up with
+        self.model.hidden_hook = self._on_hidden
+
+    # ---- keeping the hidden state of the last confirmed token ----
+    def _on_hidden(self, tokens, hidden, pos0) -> None:
+        """C11's hook: `forward`/`decode` just added `tokens` at `pos0`; remember the
+        hidden state of the newest one (a clone: the model's rows are static buffers)."""
+        self._hook_h = hidden[-1:].clone()
+        self._hook_pos = pos0 + len(tokens) - 1
+        if self._prev_hook is not None:      # another consumer keeps working
+            self._prev_hook(list(tokens), hidden, pos0)
+
+    def begin(self, tokens: list[int]) -> None:
+        self.conf = 0                       # a new generation: nothing we knew applies
+        self._confirm(tokens, first=True)
+
+    def accept(self, tokens: list[int]) -> None:
+        self._confirm(tokens)
+
+    def _confirm(self, tokens: list[int], first: bool = False) -> None:
+        """Point `h` at the hidden state of the last token of the confirmed context.
+
+        The model's `last_hidden` holds the rows of its last call: one row for a
+        `forward`/`decode`, `T` rows for a `verify` (C11), and a `verify` is exactly the
+        case where the engine rolls back and calls `accept`, so the row of the last kept
+        token is `len(tokens) - 1 - self.conf` — its position minus the position the
+        verify started at, which is the length we confirmed before it."""
+        n = len(tokens)
+        want = n - 1                        # position of the last confirmed token
+        added = n - self.conf               # tokens the model took since the last confirm
+        h: torch.Tensor | None = None
+        lh = getattr(self.model, "last_hidden", None)
+        if lh is not None:
+            if lh.dim() == 1:
+                lh = lh[None]
+            if lh.shape[0] == 1:
+                if added == 1 or (first and self.conf == 0):
+                    h = lh                  # forward/decode/prefill: the row is the newest token
+            elif 0 <= want - self.conf < lh.shape[0]:
+                h = lh[want - self.conf:want - self.conf + 1]     # the rows of a verify
+        if h is None and self._hook_pos == want:
+            h = self._hook_h
+        if h is not None:
+            self.h = h.clone().float()      # C11: those buffers are static, always copy
+        elif self.conf != n:
+            self.desync += 1                # stale hidden: drafts get worse, never wrong
+        self.conf = n
+
+    # ---- proposing ----
+    def draft(self, tokens: list[int], k: int) -> list[int]:
+        """`k` greedy proposals after `tokens` (= the confirmed context + the pending
+        token): the first step is fed the pending token and the hidden state of the
+        token before it, each later one its own token and its own hidden state, and all
+        of them the position `model.n_past` (3.7)."""
+        if k <= 0 or self.h is None or not tokens:
+            return []
+        if len(tokens) - 1 != self.conf:    # not the context we are aligned with
+            self.desync += 1
+        pos = int(self.model.n_past)
+        tok, h, ids = int(tokens[-1]), self.h, []
+        for _ in range(k):
+            logit, h = self.head.step(tok, h, pos)
+            self.steps += 1
+            tok = int(logit.argmax())
+            ids.append(tok)
+        t = torch.tensor(ids, dtype=torch.int32, device=self.tp.device)
+        return [int(i) for i in self.tp.broadcast(t, src=0).tolist()]
 
 
 class SpecController:

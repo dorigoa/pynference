@@ -100,6 +100,21 @@ class TP:
         parts = out.view(self.world, *t.shape).unbind(0)
         return torch.cat(parts, dim=-1)
 
+    def broadcast(self, t: torch.Tensor, src: int = 0) -> torch.Tensor:
+        """Overwrite `t` with rank `src`'s copy, in place (3.4 rule 2: a token chosen on
+        the GPU must be the same token on every rank — two "replicated" computations can
+        differ in the last bit and split the ranks on the next collective).
+
+        `t` must be contiguous and have the same shape and dtype on every rank, so the
+        call itself is a rendezvous: nobody may skip it. Persistent buffer, as elsewhere."""
+        if self.world > 1:
+            b = self._buf("bc", t.numel(), t.dtype)
+            if self.rank == src:
+                b.copy_(t.reshape(-1))
+            dist.broadcast(b, src=src)
+            t.reshape(-1).copy_(b)
+        return t
+
     def barrier(self):
         if self.world > 1:
             dist.barrier()

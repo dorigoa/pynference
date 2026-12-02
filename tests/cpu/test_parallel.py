@@ -1,4 +1,7 @@
-"""CPU tests for TP.broadcast_obj (contract C4), single-process path."""
+"""CPU tests for TP.broadcast_obj (contract C4) and TP.broadcast (3.4 rule 2),
+single-process path."""
+import torch
+
 from pynference.parallel import TP
 
 
@@ -21,3 +24,14 @@ def test_broadcast_obj_returns_object_not_copy_on_main():
     tp = make_tp(1, 0)
     cmd = ["a", 1]
     assert tp.broadcast_obj(cmd) == cmd
+
+
+def test_broadcast_is_the_identity_with_one_process():
+    """`TP.broadcast` (3.4 rule 2) only moves data when there is a rank 0 to take it from."""
+    import torch
+
+    tp = make_tp(1, 0)
+    t = torch.tensor([3, 5, 7], dtype=torch.int32)
+    assert tp.broadcast(t, src=0) is t
+    assert tp.broadcast(t) is t and torch.equal(t, torch.tensor([3, 5, 7], dtype=torch.int32))
+    assert not hasattr(tp, "_bufs"), "nothing to collect on: no buffer may be allocated"
