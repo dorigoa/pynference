@@ -1,0 +1,112 @@
+== start 20:00:34
+== mtpdiag try 1 exit 0 (20:05:33)
+[diag] warm-up ok, prewarm verify T=8
+[diag] prewarm ok
+[diag] ctx 1024, max_tokens 256, head mtp-gemma-4-31B-it-Q8_0.gguf
+[diag] n_prompt code-write:129 code-edit:464 summarize:513 chat-it:78 chat-en:74 json-extract:221
+[diag] code-write   k=3 rate 0.8558 blocks 72 acc/step 2.556 per_pos [0.944, 0.861, 0.75] hist {0: 4, 1: 6, 2: 8, 3: 54} steps 215 desync 0  || llama per_pos [0.932, 0.824, 0.676]
+[diag] code-write   k=1 rate 0.9318 blocks 132 acc/step 0.932 per_pos [0.932] hist {0: 9, 1: 123} steps 132 desync 0
+[diag] code-edit    k=3 rate 0.89 blocks 70 acc/step 2.657 per_pos [0.957, 0.871, 0.829] hist {0: 3, 1: 6, 2: 3, 3: 58} steps 209 desync 0  || llama per_pos [1.0, 0.829, 0.814]
+[diag] code-edit    k=1 rate 0.9767 blocks 129 acc/step 0.977 per_pos [0.977] hist {0: 3, 1: 126} steps 129 desync 0
+[diag] summarize    k=3 rate 0.8942 blocks 70 acc/step 2.657 per_pos [0.9, 0.886, 0.871] hist {0: 7, 1: 1, 2: 1, 3: 61} steps 208 desync 0  || llama per_pos [0.776, 0.603, 0.483]
+[diag] summarize    k=1 rate 0.9542 blocks 131 acc/step 0.954 per_pos [0.954] hist {0: 6, 1: 125} steps 131 desync 0
+[diag] chat-it      k=3 rate 0.4872 blocks 104 acc/step 1.462 per_pos [0.683, 0.452, 0.327] hist {0: 33, 1: 24, 2: 13, 3: 34} steps 312 desync 0  || llama per_pos [0.763, 0.57, 0.409]
+[diag] chat-it      k=1 rate 0.7067 blocks 150 acc/step 0.707 per_pos [0.707] hist {0: 44, 1: 106} steps 150 desync 0
+[diag] chat-en      k=3 rate 0.5906 blocks 92 acc/step 1.772 per_pos [0.717, 0.609, 0.446] hist {0: 26, 1: 10, 2: 15, 3: 41} steps 276 desync 0  || llama per_pos [0.775, 0.663, 0.416]
+[diag] chat-en      k=1 rate 0.7586 blocks 145 acc/step 0.759 per_pos [0.759] hist {0: 35, 1: 110} steps 145 desync 0
+[diag] json-extract k=3 rate 0.793 blocks 76 acc/step 2.368 per_pos [0.868, 0.776, 0.724] hist {0: 10, 1: 7, 2: 4, 3: 55} steps 227 desync 0  || llama per_pos [0.69, 0.552, 0.483]
+[diag] json-extract k=1 rate 0.8889 blocks 135 acc/step 0.889 per_pos [0.889] hist {0: 15, 1: 120} steps 135 desync 0
+[diag] chat-it head dump (our side, compare with llama.cpp's `draft candidate` lines):
+[diag]  step 0: x 5141 'Per' pos 78 |h| 501.743 top3 [[1985, 0.53154, ' una'], [215172, 0.22249, ' gestire'], [723, 0.19203, ' un']]
+[diag]  step 1: x 1985 ' una' pos 78 |h| 187.168 top3 [[52649, 0.99999, ' cena'], [178078, 1e-05, ' serata'], [91883, 0.0, ' cucina']]
+[diag]  step 2: x 52649 ' cena' pos 78 |h| 215.426 top3 [[1001, 0.8112, ' di'], [591, 0.11, ' con'], [528, 0.03664, ' in']]
+[diag]  step 3: x 88838 ' riusc' pos 79 |h| 508.419 top3 [[750, 0.99925, 'ire'], [583, 0.00074, 'ir'], [150089, 0.0, 'irlo']]
+[diag]  step 4: x 750 'ire' pos 79 |h| 277.722 top3 [[496, 0.99999, ' a'], [772, 1e-05, ' ad'], [1985, 0.0, ' una']]
+[diag]  step 5: x 496 ' a' pos 79 |h| 183.702 top3 [[215172, 0.82216, ' gestire'], [68613, 0.06516, ' organizz'], [6467, 0.04251, ' prepar']]
+[diag]  step 6: x 18989 ' fare' pos 82 |h| 496.552 top3 [[1985, 0.85371, ' una'], [29018, 0.07685, ' tutto'], [723, 0.02803, ' un']]
+[diag]  step 7: x 1985 ' una' pos 82 |h| 170.537 top3 [[52649, 0.99999, ' cena'], [178078, 1e-05, ' serata'], [91883, 0.0, ' cucina']]
+[diag]  step 8: x 52649 ' cena' pos 82 |h| 209.909 top3 [[528, 0.61171, ' in'], [1001, 0.24536, ' di'], [591, 0.04864, ' con']]
+[diag]  step 9: x 29018 ' tutto' pos 83 |h| 471.865 top3 [[528, 0.98101, ' in'], [98216, 0.00887, ' entro'], [591, 0.00381, ' con']]
+[diag]  step 10: x 528 ' in' pos 83 |h| 173.891 top3 [[723, 0.99996, ' un'], [236743, 1e-05, ' '], [1985, 1e-05, ' una']]
+[diag]  step 11: x 723 ' un' pos 83 |h| 191.596 top3 [[236789, 0.98509, "'"], [236858, 0.01467, '’'], [111167, 0.00013, ' unico']]
+[diag] chat-it      asis rate 0.4872 blocks 104 acc/step 1.462 per_pos [0.683, 0.452, 0.327]
+[diag] chat-it      pos1 rate 0.4717 blocks 106 acc/step 1.415 per_pos [0.67, 0.425, 0.321]
+[diag] chat-it      prev rate 0.0224 blocks 239 acc/step 0.067 per_pos [0.029, 0.021, 0.017]
+[diag] chat-en      asis rate 0.5906 blocks 92 acc/step 1.772 per_pos [0.717, 0.609, 0.446]
+[diag] chat-en      pos1 rate 0.5709 blocks 94 acc/step 1.713 per_pos [0.681, 0.585, 0.447]
+[diag] chat-en      prev rate 0.053 blocks 220 acc/step 0.159 per_pos [0.068, 0.059, 0.032]
+[diag] code-write   asis rate 0.8558 blocks 72 acc/step 2.556 per_pos [0.944, 0.861, 0.75]
+[diag] code-write   pos1 rate 0.8311 blocks 73 acc/step 2.493 per_pos [0.945, 0.822, 0.726]
+[diag] code-write   prev rate 0.0605 blocks 216 acc/step 0.181 per_pos [0.069, 0.056, 0.056]
+[diag] k=3 total ours 1550/2250 = 0.6889 (S33-1 llama.cpp total 850/1236 = 0.6877)
+[diag] FIRST-TOKEN test (k=1 ours vs llama pos0) -- if ours is at llama's level the head's first logit is fine and the gap lives in the chain:
+[diag]   code-write   ours 0.9318 vs llama pos0 0.932
+[diag]   code-edit    ours 0.9767 vs llama pos0 1.0
+[diag]   summarize    ours 0.9542 vs llama pos0 0.776
+[diag]   chat-it      ours 0.7067 vs llama pos0 0.763
+[diag]   chat-en      ours 0.7586 vs llama pos0 0.775
+[diag]   json-extract ours 0.8889 vs llama pos0 0.69
+[diag] wrote mtpdiag.json
+== verify battery full exit 0 (20:08:39)
+18:[gemma4] warm-up ok 20:05:54
+19:[gemma4] verify prewarm ok T=8 (0.1s) 20:05:54
+21:RES len=5     rounds=20 verified=109  kept=62   ctx=67    steps_cmp=32 steps_out=0 near_ties=0 drift=1.76e-02 OK
+23:TEXT len=5     diverges=- identical
+24:CACHE len=5     clean=0.0e+00/0 grown=1.4e-02/14774 (rel 8.6e-04, 3 ulp) (max over 2 cache shards) OK
+27:SAME T=[2, 4, 8] dmax pure=5.14e-03 cont=4.09e-03 (worst T=8) bad=0 OK
+30:RES len=500   rounds=20 verified=85   kept=52   ctx=552   steps_cmp=32 steps_out=16 near_ties=0 drift=5.80e+00 OK
+32:TEXT len=500   diverges=- identical
+33:CACHE len=500   clean=0.0e+00/0 grown=7.7e-02/12398 (rel 5.0e-03, 10 ulp) (max over 2 cache shards) OK
+36:SAME T=[2, 4, 8] dmax pure=6.70e-03 cont=5.17e-03 (worst T=8) bad=0 OK
+39:RES len=1000  rounds=20 verified=106  kept=62   ctx=1062  steps_cmp=32 steps_out=13 near_ties=0 drift=9.15e-01 OK
+41:TEXT len=1000  diverges=- identical
+42:CACHE len=1000  clean=0.0e+00/0 grown=1.6e-02/14795 (rel 9.8e-04, 2 ulp) (max over 2 cache shards) OK
+45:SAME T=[2, 4, 8] dmax pure=8.10e-03 cont=5.83e-03 (worst T=8) bad=0 OK
+48:RES len=1020  rounds=20 verified=103  kept=76   ctx=1096  steps_cmp=32 steps_out=2 near_ties=0 drift=2.06e-01 OK
+50:TEXT len=1020  diverges=- identical
+51:CACHE len=1020  clean=0.0e+00/0 grown=5.9e-02/18140 (rel 3.7e-03, 14 ulp) (max over 2 cache shards) OK
+54:SAME T=[2, 4, 8] dmax pure=7.84e-03 cont=5.70e-03 (worst T=8) bad=0 OK
+57:RES len=1023  rounds=20 verified=117  kept=76   ctx=1099  steps_cmp=32 steps_out=28 near_ties=0 drift=7.62e-01 OK
+59:TEXT len=1023  diverges=- identical
+60:CACHE len=1023  clean=0.0e+00/0 grown=6.1e-02/18147 (rel 4.8e-03, 8 ulp) (max over 2 cache shards) OK
+64:SAME T=[2, 4, 8] dmax pure=5.63e-03 cont=6.81e-03 (worst T=8) bad=0 OK
+67:RES len=1024  rounds=20 verified=100  kept=45   ctx=1069  steps_cmp=32 steps_out=16 near_ties=0 drift=2.66e-01 OK
+69:TEXT len=1024  diverges=- identical
+70:CACHE len=1024  clean=0.0e+00/0 grown=4.3e-02/10749 (rel 3.1e-03, 6 ulp) (max over 2 cache shards) OK
+73:SAME T=[2, 4, 8] dmax pure=6.97e-03 cont=5.95e-03 (worst T=8) bad=0 OK
+76:RES len=1500  rounds=20 verified=112  kept=78   ctx=1578  steps_cmp=32 steps_out=0 near_ties=0 drift=3.53e-03 OK
+78:TEXT len=1500  diverges=- identical
+79:CACHE len=1500  clean=0.0e+00/0 grown=7.8e-03/18611 (rel 8.5e-04, 1 ulp) (max over 2 cache shards) OK
+82:SAME T=[2, 4, 8] dmax pure=3.23e-03 cont=2.98e-03 (worst T=8) bad=0 OK
+88:ALL OK
+-- righe FAIL:
+CURVE len=1500  d=7.5e-04 5.3e-04 3.4e-04 5.8e-04 4.4e-04 7.1e-04 6.4e-04 5.3e-04 8.2e-04 6.7e-04 7.8e-04 9.3e-04 2.4e-03 8.5e-04 6.8e-04 5.2e-04 8.5e-04 7.6e-04 1.1e-03 4.8e-04 3.5e-03 1.2e-03 1.0e-03 6.1e-04 5.7e-04 1.7e-03 1.0e-03 8.6e-04 1.5e-03 2.0e-03 8.8e-04 1.1e-03
+TEXT len=1500  diverges=- identical
+CACHE len=1500  clean=0.0e+00/0 grown=7.8e-03/18611 (rel 8.5e-04, 1 ulp) (max over 2 cache shards) OK
+CACHE-ROWS len=1500  r0 clean=0.0e+00/0 grown=7.8e-03/9300 (rel 8.5e-04, 1 ulp) | r1 clean=0.0e+00/0 grown=7.8e-03/9311 (rel 8.1e-04, 1 ulp)
+PRE len=1500  dmax=4.91e-02 (bulk-prefill reference, not a gate)
+SAME T=[2, 4, 8] dmax pure=3.23e-03 cont=2.98e-03 (worst T=8) bad=0 OK
+[gemma4] len 1500 done 20:08:27
+TIME decode  :  40.81 ms/step
+TIME T=2      : verify  46.54 ms + rollback  0.78 ms   c(2) = 1.14
+TIME T=4      : verify  53.58 ms + rollback  0.79 ms   c(4) = 1.31
+TIME T=8      : verify  90.83 ms + rollback  0.78 ms   c(8) = 2.23
+ALL OK
+== canary gemma4 exit 0 (20:09:36)
+chat-en: max |dp| 0.00e+00 over top-10
+code: max |dp| 0.00e+00 over top-10
+raw: max |dp| 0.00e+00 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (20:14:51)
+................................................                         [100%]
+=============================== warnings summary ===============================
+tests/gpu/test_moe_layer.py::test_decode_swiglu_oai_vs_cpu_reference
+  /home/alvise/pynference/tests/gpu/test_moe_layer.py:87: RuntimeWarning: overflow encountered in exp
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+258 passed, 7 skipped, 1 warning in 313.69s (0:05:13)
+ 20:14:51 up 1 day,  1:33,  3 users,  load average: 2.23, 2.31, 5.15
+== end 20:14:51 job_rc=0
