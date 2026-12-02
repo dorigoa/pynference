@@ -6,6 +6,10 @@ in the same process, that a record carries the C15 keys, that the two answers ar
 compared token by token, what "same token, different tie" means (C12's `gap`), and what
 the exit code says when the text changes. `dev=None` switches the device syncs off, so
 `main` runs end to end here with the fakes of `fake_model.py`.
+
+The bottom of the file is the reading of a split: a model whose `verify` rows are not its
+`forward` rows lets a trace be checked against arithmetic (`_Drift`), and the same split
+asked of the paths with no drafter must come back agreeing.
 """
 import importlib.util
 import json
@@ -49,8 +53,8 @@ class _TP:
         pass
 
 
-def _model(g, tp, max_ctx=4096):
-    m = FakeModel()
+def _model(g, tp, max_ctx=4096, cls=FakeModel):
+    m = cls()
     m.max_ctx = max_ctx
     return m
 
@@ -215,3 +219,109 @@ def test_a_model_without_verify_is_said_so_and_costs_no_run(bench, monkeypatch, 
                                                                     "max_ctx": max_ctx})())
     assert sb.main(["-m", "fake.gguf", "-o", str(bench), "--max-tokens", "4"]) == 2
     assert "not available on this model" in capsys.readouterr().out
+
+
+# ---- reading why the two answers split ----
+
+def _greedy_run(model, ids, n=32):
+    """The plain loop's answer, as the script's `off` run produces it."""
+    sess = sb.Session(model, _Tok())
+    sess.reset()
+    return sess.generate(ids, n, dict(sb.GREEDY), [0])
+
+
+def test_the_off_walk_reads_the_decisions_the_plain_run_really_made():
+    """`_trace`'s `off` side is a re-feed, not a recording: it is only the walk of the run
+    that happened if every row's top1 is the token that run took at that index."""
+    m, ids = FakeModel(), _Tok().encode("ab ab ab ab ab ab ab ab")
+    gen = _greedy_run(m, ids, 12)
+    rows = sb._walk(m, None, ids, gen, len(gen))
+    assert [r[0] for r in rows] == list(gen)
+    assert rows[3][1] == pytest.approx(sb._margin(m, None, ids, gen, 3), abs=1e-6)
+
+
+class _Drift(FakeModel):
+    """A model whose `verify` rows are not its `forward` rows.
+
+    Every verify row is shifted by 0.25 -- the order is untouched, so the run keeps
+    agreeing with the plain one token for token -- and from context length `_START` on
+    that row's own top1 is pushed 3.0 down while token 15 is lifted: that row decides a
+    different token, and that row is the split.
+
+    The point for the trace is that the two kinds of drift stay separable: one the tokens
+    never see (0.25, on every step before the split) and one that decides (2.75 on the
+    token the other path took, at it), which is what S31's amplification looks like from
+    the outside."""
+
+    SHIFT, JUMP, START = 0.25, 3.0, 34
+
+    def verify(self, tokens):
+        pos0 = len(self.ctx)
+        rows = FakeModel.verify(self, tokens)          # fresh tensor, safe to edit
+        for i in range(rows.shape[0]):
+            rows[i] += self.SHIFT
+            if pos0 + i + 1 >= self.START:
+                rows[i][int(rows[i].argmax())] -= self.JUMP
+                rows[i][15] = 4.0
+        return rows
+
+
+def _both_paths(model, ids, n=32, k=3):
+    """The two runs of one prompt as `bench_one` does them, and where they split."""
+    drafter, controller = sb.make_spec("ngram", k, model, lambda msg: None)
+    assert drafter is not None, "the fake model has spec_max 8"
+    tok = _Tok()
+    off, on = sb.Session(model, tok), sb.Session(model, tok, drafter, controller)
+    off.reset()
+    off_gen = off.generate(ids, n, dict(sb.GREEDY), [0])
+    on.reset()
+    on_gen = on.generate(ids, n, dict(sb.GREEDY), [0])
+    d = next((i for i, (a, b) in enumerate(zip(off_gen, on_gen)) if a != b), None)
+    return on, off_gen, on_gen, d
+
+
+def test_the_trace_reads_the_two_rows_and_the_drift_under_them():
+    ids = _Tok().encode("ab ab ab ab ab ab ab ab")
+    on, off_gen, on_gen, d = _both_paths(_Drift(), ids)
+    assert d is not None and 0 < d < len(on_gen) - 1, "the drift model must split the texts"
+    n_verify = len(on.model.verify_sizes)
+    t = sb._trace(on.model, None, on, ids, off_gen, on_gen, d, [0])
+    assert t["replay_ok"], "the replay is only evidence when it re-ran the measured answer"
+    assert t["off_row"][0] == off_gen[d] and t["on_row"]["top1"] == on_gen[d]
+    assert t["on_row"]["via"] == "verify", "the row that split them was a drafted one"
+    assert t["blocks_to_diff"] == len(on.model.verify_sizes) - n_verify
+    assert t["drift_before"]["n"] >= 4 and t["drift_before"]["max"] == pytest.approx(
+        _Drift.SHIFT, abs=1e-4), "a drift the tokens never saw"
+    # the split row gave the `off` token 2.0 + SHIFT - JUMP, the `off` row gave it 2.0
+    assert t["drift_at_diff"] == pytest.approx(_Drift.JUMP - _Drift.SHIFT, abs=1e-4)
+    assert t["drift_at_diff"] > t["drift_before"]["max"], "the split row drifted more"
+    assert 0 < len(t["drift_curve"]) <= 40
+
+
+def test_a_split_is_also_read_out_with_the_rows_that_caused_it(capsys):
+    t = {"off_row": [7, 0.001, 2.0, 1.9], "on_row": {"via": "verify", "top1": 9},
+         "replay_ok": True, "blocks_to_diff": 11, "drift_at_diff": 2.75,
+         "drift_before": {"n": 30, "median": 0.25, "max": 0.25}, "drift_curve": []}
+    sb.summarize([_rec("a", identical=False, first_diff=7, gap=0.4, trace=t)],
+                 "ngram", 3, print)
+    out = capsys.readouterr().out
+    assert "rows at 7" in out and "|drift| at the split 2.75" in out
+    assert "in block 11" in out and "replay ok" in out
+
+
+def test_the_control_asks_the_same_question_without_a_drafter(bench, monkeypatch, capsys):
+    monkeypatch.setattr(sb, "load_model",
+                        lambda g, tp, max_ctx=4096: _model(g, tp, max_ctx, cls=_Drift))
+    code, doc = _run(bench)
+    assert code == 1 and any(r["first_diff"] is not None for r in doc["prompts"])
+    assert doc["control"], "a split prompt is asked of the plain paths too"
+    assert all(v is None for d in doc["control"].values() for v in d.values()), \
+        "no drafter, no verify: the plain paths agree"
+    out = capsys.readouterr().out
+    assert "off graph vs off fused: identical" in out and "off graph vs off torch" in out
+
+
+def test_the_control_can_be_switched_off_and_its_paths_are_checked(bench, capsys):
+    assert _run(bench, ["--control-decode", ""])[1]["control"] == {}
+    assert sb.main(["-m", "fake.gguf", "-o", str(bench), "--control-decode", "graph,zzz"]) == 2
+    assert "unknown path(s) ['zzz']" in capsys.readouterr().out

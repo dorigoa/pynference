@@ -22,6 +22,20 @@ The keys of a record (C15):
   gap                     when they differ: the probability margin (top1 - top2) the `off`
                           run had at that very step, so a difference is read as C12's
                           near-tie (below 0.02) or as a bug; null when identical
+  trace                   when they differ, the two rows that decided it: the greedy row of
+                          the `off` walk and the row the speculative run really took, their
+                          logit pairs, the |drift| between them at the split and below it,
+                          how many accepted blocks it took to get there, and whether the
+                          `on` path replayed the same text once the drafter is fed the `off`
+                          answer (a replay that differs says the divergence moved the model,
+                          not the choice)
+
+A diverging prompt is then asked the same question with no drafter at all: `--control-decode
+fused,torch` re-answers it through the other decode paths (untimed, after the measurements),
+and the JSON's `control` key maps the prompt to the first token where each of those answers
+leaves the graph one. A text that moves there too is C12's clause meeting this model's
+amplification (S31 measured 1 ulp on one K element turning into |d| ~ 2 within 32 steps),
+not the drafter's — the trace cannot separate the two, this can.
 
 Goals (not blocking): mean speedup >= 1.5x for Gemma and >= 1.3x for
 Qwen3.8-27B with MTP, and no prompt below 0.97x. A prompt whose two answers
@@ -41,6 +55,7 @@ and make the same host-side decisions (3.4); only rank 0 prints and writes.
 import argparse
 import json
 import os
+import statistics
 import sys
 import time
 
@@ -100,22 +115,178 @@ def _sync(dev):
         torch.xpu.synchronize(dev)
 
 
-def _margin(model, dev, ids, gen, at) -> float:
-    """Probability margin (top1 - top2) of the `off` run at step `at`, by re-feeding
-    the greedy prefix: the same ids in the same order give the same logits, so this is
-    the margin that step really had. Only called when the two answers differ."""
+def _last_row(logits: torch.Tensor) -> torch.Tensor:
+    """The row the loop samples: `forward` answers `[n_vocab]` for a single token or
+    `[T, n_vocab]` for a block, and in both shapes it is the last row that decides."""
+    return logits.reshape(-1, logits.shape[-1])[-1]
+
+
+def _top2(logits: torch.Tensor) -> tuple:
+    """The four numbers that describe one decision: (top1 id, probability margin
+    top1-top2, top1 logit, top2 logit). The margin is C12's (`gap`, in probabilities);
+    the two logits are what two paths can be compared on, since a probability says
+    nothing without the scale of the distribution it came from."""
+    row = _last_row(logits).float()
+    p = torch.topk(torch.softmax(row, -1), 2).values
+    lg = torch.topk(row, 2)
+    return (int(lg.indices[0]), round(float(p[0] - p[1]), 6),
+            round(float(lg.values[0]), 4), round(float(lg.values[1]), 4))
+
+
+def _walk(model, dev, ids, gen, upto) -> list:
+    """The `off` walk, read one step at a time: re-feeding the same ids in the same
+    order gives the same logits, so row `g` is the decision the `off` run really made
+    at generated index `g` -- and greedy makes its top1 `gen[g]`. Only called when the
+    two answers differ, and untimed (reading a row is a device sync)."""
     model.reset()
     _sync(dev)
     logits = model.forward(ids)
-    for t in gen[:at]:
-        logits = model.forward([t])
-    p = torch.softmax(logits.float().flatten(), -1)
-    top = torch.topk(p, 2).values
-    return round(float(top[0] - top[1]), 6)
+    rows = []
+    for g in range(upto):
+        rows.append(_top2(logits))
+        if g + 1 < upto:
+            logits = model.forward([gen[g]])
+    return rows
+
+
+def _margin(model, dev, ids, gen, at) -> float:
+    """C12's probability margin (top1 - top2) of the `off` run at step `at`."""
+    return _walk(model, dev, ids, gen, at + 1)[at][1]
+
+
+class _RowTrace:
+    """Reads the rows a speculative run decides on, without touching the run.
+
+    A thin wrapper for one untimed pass: `forward` and `verify` are its own (they read
+    the rows and hand back what the model returned), every other attribute is the
+    model's. For every row it keeps the four numbers of `_top2` plus the logit that row
+    gave to the token the `off` run chose at the same generated index -- the one
+    comparison that says how far apart the two walks had already come when the tokens
+    were still the same (3.4: `verify` sums in another order; S31 measured how much the
+    model amplifies that: one ulp of K into |d| ~1 over 32 steps).
+
+    A row is keyed by the generated index it decides, so a block's rejected rows are
+    written first and the row that really decided that index overwrites them. Like
+    every read here, only outside a timed run: reading a row is a device sync."""
+
+    def __init__(self, model, off_gen, n_prompt: int):
+        self.m, self.off_gen, self.n_prompt = model, list(off_gen), n_prompt
+        self.rows: dict[int, dict] = {}
+        self.verify_calls = 0
+
+    def __getattr__(self, name):        # not found here -> the model's
+        return getattr(self.m, name)
+
+    def _read(self, row, g: int, via: str) -> None:
+        row = _last_row(row)
+        top = _top2(row)
+        rec = {"via": via, "top1": top[0], "gap": top[1],
+               "logit": top[2], "second": top[3]}
+        if 0 <= g < len(self.off_gen):
+            rec["off_logit"] = round(float(row.flatten()[self.off_gen[g]].float()), 4)
+        if g >= 0:
+            self.rows[g] = rec
+
+    def forward(self, tokens, **kw):
+        logits = self.m.forward(tokens, **kw)
+        # the last row is the one the loop samples: it decides generated index
+        # `n_past - n_prompt` (n_past already counts the tokens just fed)
+        self._read(logits, self.m.n_past - self.n_prompt, "forward")
+        return logits
+
+    def verify(self, tokens):
+        rows = self.m.verify(tokens)
+        base = self.m.n_past - len(rows)          # context position of rows[0]'s token
+        for i in range(rows.shape[0]):
+            self._read(rows[i], base + i + 1 - self.n_prompt, "verify")
+        self.verify_calls += 1
+        return rows
+
+
+def _median(values):
+    return round(statistics.median(values), 4) if values else None
+
+
+def _trace(model, dev, sess, ids, off_gen, on_gen, d, stop_ids) -> dict:
+    """Why the two answers split: the two rows that decided it, and how far apart the
+    walks had come apart while they still agreed.
+
+    The `off` walk is re-fed (see `_walk`), then the `on` path is replayed once,
+    untimed, up to the divergence with `_RowTrace` on the model: greedy, same drafter,
+    `k` a constant, so its rows are the ones the measured run read -- `replay_ok` says
+    so, and a false there is a bug in this script, not in the model.
+
+    `drift_curve` is |logit the on row gave the `off` token - logit the `off` row gave
+    it| for every step before the split. A flat curve and a big jump at the split means
+    a wide margin was really flipped; a curve growing with the block count is the
+    amplification S31 measured, and the `gap` C12 reads (the margin of the `off` path
+    alone) cannot see it."""
+    off = _walk(model, dev, ids, off_gen, d + 1)          # rows 0..d of the plain walk
+    spy = _RowTrace(model, off_gen, len(ids))
+    real, sess.model = sess.model, spy
+    try:
+        sess.reset()
+        replay = sess.generate(ids, d + 1, dict(GREEDY), stop_ids)
+    finally:
+        sess.model = real
+        model.reset()
+    on = spy.rows.get(d)
+    drift = [(g, round(abs(spy.rows[g]["off_logit"] - off[g][2]), 4))
+             for g in range(d) if "off_logit" in spy.rows.get(g, {})]
+    step = max(1, len(drift) // 40)
+    return {
+        "off_row": off[d],                                   # (id, margin, logit, second)
+        "on_row": on,
+        "replay_ok": bool(on is not None
+                          and on["top1"] == on_gen[d]
+                          and replay[:d + 1] == list(on_gen[:d + 1])),
+        "blocks_to_diff": spy.verify_calls,
+        "drift_at_diff": None if not on or "off_logit" not in on
+        else round(abs(on["off_logit"] - off[d][2]), 4),
+        "drift_before": {"n": len(drift), "median": _median([v for _, v in drift]),
+                         "max": round(max((v for _, v in drift), default=0.0), 4)},
+        "drift_curve": drift[::step][:40],
+    }
+
+
+DECODE_MODES = {"graph": (True, True), "fused": (True, False), "torch": (False, False)}
+# the three decode paths `--decode` offers, as (fast_decode, use_graph): the same
+# token-at-a-time loop through the captured graph, through the fused kernels, or
+# through plain torch. Used by the control below, and by nothing else here.
+
+
+def _control(model, sess, p, ids, max_tokens, stop_ids, modes, base, say) -> dict:
+    """C12's whole-text clause asked of paths that have nothing to do with speculation:
+    the same prompt and the same token-at-a-time loop, but through `fused`/`torch`
+    decode instead of the captured graph (or whatever `--decode` measured with).
+
+    A text that changes here cannot be blamed on `verify`, and one that changes at a
+    wide margin says C12's whole-text clause is about this model's amplification, not
+    about the drafter. Every rank walks it (it moves the model); only rank 0 prints
+    (3.4). The answers are re-generated here, so the measured runs are not touched."""
+    texts, out = {}, {}
+    for mode in [base] + [m for m in modes if m != base]:
+        model.fast_decode, model.use_graph = DECODE_MODES[mode]
+        try:
+            sess.reset()
+            texts[mode] = sess.generate(ids, max_tokens, dict(GREEDY), stop_ids)
+        finally:
+            model.fast_decode, model.use_graph = DECODE_MODES[base]
+            sess.reset()
+    ref = texts[base]
+    for mode, gen in texts.items():
+        if mode == base:
+            continue
+        d = next((i for i, (a, b) in enumerate(zip(ref, gen)) if a != b),
+                 None if len(ref) == len(gen) else min(len(ref), len(gen)))
+        out[mode] = d
+        say(f"[control] {p['name']}: off {base} vs off {mode}:"
+            f" {'identical' if d is None else f'first token differs at {d}'}", flush=True)
+    return out
 
 
 def bench_one(model, tok, dev, sess_off, sess_on, controller, p, max_tokens, warmup,
-              stop_ids) -> dict:
+              stop_ids, trace=False) -> dict:
     """The two runs of one prompt and their C15 record."""
     ids = prompt_ids(tok, p)
     rec = {"name": p["name"], "n_prompt": len(ids)}
@@ -148,6 +319,11 @@ def bench_one(model, tok, dev, sess_off, sess_on, controller, p, max_tokens, war
     })
     rec["accept_rate"] = round(rec["accepted"] / rec["drafted"], 4) if rec["drafted"] else None
     rec["accepted_per_step"] = round(rec["accepted"] / rec["steps"], 3) if rec["steps"] else None
+    if diff is not None and trace:
+        # the margin of the `off` path alone cannot tell a near tie from a bug once the
+        # walks have drifted apart: read the two rows that decided it, and the drift
+        # under them (untimed, so it costs nothing when the texts agree)
+        rec["trace"] = _trace(model, dev, sess_on, ids, off_gen, on_gen, diff, stop_ids)
     return rec
 
 
@@ -162,6 +338,16 @@ def summarize(recs, spec, k, say):
             say(f"[spec_bench] {r['name']}: TEXT DIFFERS at {r['first_diff']}"
                 f"  off margin {r['gap']}"
                 f"  ({'near-tie, C12' if r['gap'] is not None and r['gap'] < NEAR_TIE else 'BUG'})",
+                flush=True)
+            t = r.get("trace")
+            if t is None:
+                continue
+            say(f"[spec_bench]   rows at {r['first_diff']}: off {t['off_row']}"
+                f"  on {t['on_row']}"
+                f"  |drift| at the split {t['drift_at_diff']}"
+                f"  (before: n {t['drift_before']['n']}"
+                f"  median {t['drift_before']['median']}  max {t['drift_before']['max']})"
+                f"  in block {t['blocks_to_diff']}  replay {'ok' if t['replay_ok'] else 'NOT OK'}",
                 flush=True)
     got = [r for r in recs if r.get("speedup")]
     same = [r for r in got if r["identical"]]
@@ -201,6 +387,10 @@ def main(argv=None) -> int:
                     help="decode path (as in pynference.generate)")
     ap.add_argument("--warmup", type=int, default=1,
                     help="discarded runs of each measured run (0 keeps the capture cost in)")
+    ap.add_argument("--control-decode", default="fused,torch",
+                    help="comma list of non-speculative decode paths to re-answer a diverging"
+                         " prompt through ('' skips the control); a text that changes here too"
+                         " is not the drafter's doing")
     ap.add_argument("-o", "--out", default=None, help="output JSON (default $PYI_JOB_OUT)")
     args = ap.parse_args(argv)
 
@@ -230,11 +420,25 @@ def main(argv=None) -> int:
     sess_on = Session(model, tok, drafter, controller)
     stop_ids = sorted(tok.eog_ids)
 
-    recs = []
+    control_modes = [m.strip() for m in args.control_decode.split(",") if m.strip()]
+    bad = [m for m in control_modes if m not in DECODE_MODES]
+    if bad:
+        say(f"[spec_bench] --control-decode: unknown path(s) {bad},"
+            f" known: {sorted(DECODE_MODES)}")
+        tp.close()
+        return 2
+
+    recs, control = [], {}
     for p in PROMPTS:
         rec = bench_one(model, tok, dev, sess_off, sess_on, controller, p,
-                        args.max_tokens, args.warmup, stop_ids)
+                        args.max_tokens, args.warmup, stop_ids, trace=True)
         recs.append(rec)
+        if rec.get("first_diff") is not None and control_modes:
+            # the case C12 was written for: read the two rows that decided it, and ask the
+            # same question of two paths with no drafter in them (both untimed)
+            control[p["name"]] = _control(model, sess_off, p, prompt_ids(tok, p),
+                                          args.max_tokens, stop_ids, control_modes,
+                                          args.decode, say)
         if tp.is_main:
             print(json.dumps(rec, sort_keys=True), flush=True)
 
@@ -244,7 +448,8 @@ def main(argv=None) -> int:
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump({"model": tag, "spec": args.spec, "spec_k": controller.k(),
                        "decode": args.decode, "ctx": args.ctx, "warmup": args.warmup,
-                       "max_tokens": args.max_tokens, "greedy": GREEDY, "prompts": recs}, f)
+                       "max_tokens": args.max_tokens, "greedy": GREEDY, "prompts": recs,
+                       "control": control}, f)
     code = summarize(recs, args.spec, controller.k(), say)
     if tp.is_main:
         say(f"[spec_bench] wrote {out_path}", flush=True)

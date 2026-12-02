@@ -1,0 +1,80 @@
+== start 14:09:50
+-- spec_bench --spec-k 3 (the card's default) start 14:09:50
+== spec_bench k=3 exit 1 (14:14:00)
+{"accept_rate": 0.3717, "accepted": 142, "accepted_per_step": 1.109, "drafted": 382, "first_diff": 114, "gap": 0.013584, "identical": false, "n_gen": 256, "n_prompt": 129, "name": "code-write", "speedup": 1.1405, "steps": 128, "tok_s_off": 28.33, "tok_s_on": 32.3}
+{"accept_rate": 0.7707, "accepted": 316, "accepted_per_step": 2.29, "drafted": 410, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 464, "name": "code-edit", "speedup": 1.7606, "steps": 138, "tok_s_off": 27.2, "tok_s_on": 47.89}
+{"accept_rate": 0.905, "accepted": 324, "accepted_per_step": 1.862, "drafted": 358, "first_diff": 20, "gap": 0.015132, "identical": false, "n_gen": 256, "n_prompt": 513, "name": "summarize", "speedup": 1.9296, "steps": 174, "tok_s_off": 26.77, "tok_s_on": 51.66}
+{"accept_rate": 0.4177, "accepted": 66, "accepted_per_step": 1.222, "drafted": 158, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 78, "name": "chat-it", "speedup": 1.0694, "steps": 54, "tok_s_off": 28.6, "tok_s_on": 30.59}
+{"accept_rate": 0.3429, "accepted": 72, "accepted_per_step": 1.029, "drafted": 210, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 74, "name": "chat-en", "speedup": 1.0587, "steps": 70, "tok_s_off": 28.62, "tok_s_on": 30.3}
+{"accept_rate": 0.6245, "accepted": 306, "accepted_per_step": 1.866, "drafted": 490, "first_diff": 91, "gap": 0.102441, "identical": false, "n_gen": 256, "n_prompt": 221, "name": "json-extract", "speedup": 1.5828, "steps": 164, "tok_s_off": 27.97, "tok_s_on": 44.26}
+[spec_bench] code-write: TEXT DIFFERS at 114  off margin 0.013584  (near-tie, C12)
+[spec_bench] summarize: TEXT DIFFERS at 20  off margin 0.015132  (near-tie, C12)
+[spec_bench] json-extract: TEXT DIFFERS at 91  off margin 0.102441  (BUG)
+[spec_bench] goals: mean >= 1.50x -> no, no prompt below 0.97x -> yes
+!! spec_bench k=3: a prompt was skipped or the two texts differ
+-- spec_bench --spec-k 1 (diagnostic: every full draft is T=2, a graph) start 14:14:00
+== spec_bench k=1 exit 1 (14:19:01)
+{"accept_rate": 0.5698, "accepted": 98, "accepted_per_step": 0.57, "drafted": 172, "first_diff": 114, "gap": 0.005471, "identical": false, "n_gen": 256, "n_prompt": 129, "name": "code-write", "speedup": 1.1555, "steps": 172, "tok_s_off": 28.35, "tok_s_on": 32.76}
+{"accept_rate": 0.8917, "accepted": 214, "accepted_per_step": 0.892, "drafted": 240, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 464, "name": "code-edit", "speedup": 1.4958, "steps": 240, "tok_s_off": 27.22, "tok_s_on": 40.72}
+{"accept_rate": 0.9528, "accepted": 242, "accepted_per_step": 0.953, "drafted": 254, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 513, "name": "summarize", "speedup": 1.601, "steps": 254, "tok_s_off": 26.8, "tok_s_on": 42.91}
+{"accept_rate": 0.6667, "accepted": 48, "accepted_per_step": 0.667, "drafted": 72, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 78, "name": "chat-it", "speedup": 1.0751, "steps": 72, "tok_s_off": 28.63, "tok_s_on": 30.78}
+{"accept_rate": 0.5106, "accepted": 48, "accepted_per_step": 0.511, "drafted": 94, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 74, "name": "chat-en", "speedup": 1.0663, "steps": 94, "tok_s_off": 28.65, "tok_s_on": 30.55}
+{"accept_rate": 0.7344, "accepted": 188, "accepted_per_step": 0.734, "drafted": 256, "first_diff": 27, "gap": 0.026312, "identical": false, "n_gen": 256, "n_prompt": 221, "name": "json-extract", "speedup": 1.3884, "steps": 256, "tok_s_off": 27.99, "tok_s_on": 38.86}
+[spec_bench] code-write: TEXT DIFFERS at 114  off margin 0.005471  (near-tie, C12)
+[spec_bench] json-extract: TEXT DIFFERS at 27  off margin 0.026312  (BUG)
+[spec_bench] goals: mean >= 1.50x -> no, no prompt below 0.97x -> yes
+!! spec_bench k=1: a prompt was skipped or the two texts differ
+== ref exit 0 (14:19:45)
+1223 results/jobs/S32-3/ref.txt
+== server launcher pid 332618 (14:19:45)
+== health: {"status": "ok", "model": "gemma-4-31B-it-Q8_0"} (14:20:30)
+[pynference] speculation: ngram, k=3
+== server live exit 2 (14:20:30)
+
+==================================== ERRORS ====================================
+________________ ERROR collecting tests/gpu/test_server_live.py ________________
+E   AssertionError: REF_FILE still contains loader/CCL noise
+    assert ('CCL_WARN' not in "loaded 10/60 layers (5s)\n  loaded 20/60 layers (7s)\n  loaded 30/60 layers (10s)\n  loaded 40/60 layers (12s)\n  loa...lvere problemi. Posso conversare in molte lingue e supportarti in un'ampia varietà di attività creative e informative.")
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.06s
+!! the live server suite did not run 5/5
+== arresto server (14:20:30)
+== server launcher exit 0 (14:20:38)
+== 'server stopped cleanly' righe: 1
+[pynference] loaded in 23.0s + warm-up 16.8s
+[pynference] speculation: ngram, k=3
+[pynference] serving on http://127.0.0.1:8090 (model id 'gemma-4-31B-it-Q8_0')
+[pynference] server stopped cleanly
+== canary gemma4 exit 0 (14:22:06)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (14:21:27)
+== regress gemma4: ppl 14:21:27
+== ppl exit 0 (14:22:05)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 12.3s)
+chat-it: max |dp| 0.00e+00 over top-10
+chat-en: max |dp| 0.00e+00 over top-10
+code: max |dp| 0.00e+00 over top-10
+raw: max |dp| 0.00e+00 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (14:27:24)
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+258 passed, 7 skipped, 1 warning in 317.20s (0:05:17)
+ 14:27:24 up 19:45,  3 users,  load average: 2.15, 1.96, 4.01
+total 48
+-rw-rw-r-- 1 alvise alvise  819 Dec  2 14:22 canary.log
+-rw-rw-r-- 1 alvise alvise  753 Dec  2 14:27 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise  829 Dec  2 14:19 ref.err
+-rw-rw-r-- 1 alvise alvise 1223 Dec  2 14:19 ref.txt
+-rw-rw-r-- 1 alvise alvise  596 Dec  2 14:20 server-live.log
+-rw-rw-r-- 1 alvise alvise 1747 Dec  2 14:20 server.log
+-rw-rw-r-- 1 alvise alvise 1787 Dec  2 14:19 spec-k1.json
+-rw-rw-r-- 1 alvise alvise 5912 Dec  2 14:19 spec-k1.log
+-rw-rw-r-- 1 alvise alvise 1790 Dec  2 14:13 spec-k3.json
+-rw-rw-r-- 1 alvise alvise 5996 Dec  2 14:13 spec-k3.log
+== end 14:27:24 job_rc=1

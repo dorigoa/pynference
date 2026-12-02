@@ -115,14 +115,28 @@ scripts/remote.sh 'torchrun --nproc_per_node=2 bench/spec_bench.py \
 One JSON line per prompt (`tok_s_off`, `tok_s_on`, `speedup`, `drafted`,
 `accepted`, `steps`, `identical`, `first_diff`, `gap`) plus a summary line; the
 whole thing also goes to `-o FILE` (default `$PYI_JOB_OUT/spec_bench_<model>.json`).
+When the two answers *do* differ the record also carries a `trace`: the logit pair
+of the row the plain walk decided at `first_diff`, the row the speculative run
+really took there, how far apart the two had come apart on that very token at the
+steps before (median and max), how many accepted blocks it took, and whether the
+run replayed the same text when replayed. That separates a flip of a near tie
+from a row that had drifted — C12 forgives the first, and on a model that turns 1
+ulp of one K element into a logit gap of 2 within 32 steps (S31 measured it) the
+plain path's own margin cannot tell them apart. `--control-decode fused,torch`
+then asks the *same* question of two paths with no drafter in them (untimed,
+after the measurements) and puts the answer in the JSON's `control`: if the text
+moves there too, `verify` is not the one who moved it.
+
 Options: `--spec ngram` (the drafter; `off` is not offered — the bench *is* the
 comparison), `--spec-k 3`, `--ctx 1024`, `--max-tokens 256`,
 `--decode graph|fused|torch`, `--warmup 1` (discarded runs of each measured
 run: the first block of a graph width pays its capture, so it is excluded
-unless you ask for it with `--warmup 0`). Greedy only. Goals: mean speedup
+unless you ask for it with `--warmup 0`), `--control-decode fused,torch`
+(`""` skips that reading). Greedy only. Goals: mean speedup
 ≥ 1.5× on Gemma (≥ 1.3× on Qwen3.8-27B with MTP) and no prompt below 0.97×;
 they are read out, never enforced. Exit code 1 if a prompt was skipped or its
-two answers differ, 2 if the model cannot verify a block.
+two answers differ, 2 if the model cannot verify a block or `--control-decode`
+names a path `--decode` does not offer.
 
 ## Layout
 
