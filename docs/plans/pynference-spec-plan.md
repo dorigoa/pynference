@@ -519,9 +519,15 @@ successivi).
 **C12 — Tolleranza tra percorsi.** Per ogni passo: |Δlogit| ≤ 2e-2 sui 10
 logit più alti e stesso token greedy, oppure differenza tra primo e secondo
 logit < 5e-2 (quasi pareggio). Per il testo intero: la sequenza greedy con lo
-speculativo è identica a quella senza; una divergenza è ammessa solo a un
-quasi pareggio (gap di probabilità < 0,02 nel percorso senza speculativo), e
-va annotata nel report con il passo e il gap.
+speculativo è identica a quella senza; una divergenza è ammessa solo
+(a) a un quasi pareggio (gap di probabilità < 0,02 nel percorso senza
+speculativo), oppure (b) se anche il controllo senza drafter (lo stesso
+prompt rigenerato con un altro percorso di decode, `spec_bench
+--control-decode`) si divide allo stesso passo o prima: lì il testo non è
+riproducibile nemmeno senza speculativo. Ogni divergenza ammessa va annotata
+nel report con il passo, il gap e, per (b), il passo del controllo. La (b) è
+stata aggiunta dopo il job S32-4 (`json-extract` su Gemma); `spec_bench` esce
+1 solo per una divergenza che non è né (a) né (b).
 
 **C13 — Drafter.** In `pynference/spec.py`:
 

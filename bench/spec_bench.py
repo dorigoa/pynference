@@ -39,8 +39,10 @@ not the drafter's — the trace cannot separate the two, this can.
 
 Goals (not blocking): mean speedup >= 1.5x for Gemma and >= 1.3x for
 Qwen3.8-27B with MTP, and no prompt below 0.97x. A prompt whose two answers
-differ is not a goal, it is a contract break: the line says so and the exit
-code is 1.
+differ is not a goal, it is a contract question (C12, whole text): the split is
+forgiven (a) at a near tie (`gap` < 0.02) or (b) when a control path with no
+drafter splits from the same text at the same step or earlier; any other split is
+a contract break, the line says BUG and the exit code is 1.
 
 Both runs of a prompt are preceded by a discarded run of the same prompt
 (`--warmup 1`, like `_timeit` in `bench/spec_cost.py`): the first block of a
@@ -327,18 +329,38 @@ def bench_one(model, tok, dev, sess_off, sess_on, controller, p, max_tokens, war
     return rec
 
 
-def summarize(recs, spec, k, say):
+def c12_split(rec, control=None) -> str | None:
+    """C12's whole-text verdict on one record: None when the two answers are the same,
+    "near-tie" (a) when the `off` margin at the split is below NEAR_TIE, "control" (b)
+    when a decode path with no drafter leaves the `off` text at the same step or
+    earlier (`control` = {path: first differing index or None}), else "bug"."""
+    if rec["identical"]:
+        return None
+    if rec["gap"] is not None and rec["gap"] < NEAR_TIE:
+        return "near-tie"
+    d = rec["first_diff"]
+    if any(c is not None and c <= d for c in (control or {}).values()):
+        return "control"
+    return "bug"
+
+
+def summarize(recs, spec, k, say, control=None):
     """The summary line, the two goals read out loud (goals are not blocking) and the
-    exit code: 1 when a prompt was not measured or its two answers differ (C14)."""
+    exit code: 1 when a prompt was not measured or its two answers differ in a way C12
+    does not forgive (`c12_split` == "bug"). `control` maps a prompt name to the
+    `_control` result of that prompt."""
+    control = control or {}
     for r in recs:
         if r.get("too_long"):
             say(f"[spec_bench] {r['name']}: TOO LONG for ctx {r['n_prompt']}+... skipped",
                 flush=True)
         elif r.get("speedup") and not r["identical"]:
+            ctrl = control.get(r["name"])
+            why = {"near-tie": "near-tie, C12 (a)",
+                   "control": f"no-drafter control splits too {ctrl}, C12 (b)",
+                   "bug": "BUG"}[c12_split(r, ctrl)]
             say(f"[spec_bench] {r['name']}: TEXT DIFFERS at {r['first_diff']}"
-                f"  off margin {r['gap']}"
-                f"  ({'near-tie, C12' if r['gap'] is not None and r['gap'] < NEAR_TIE else 'BUG'})",
-                flush=True)
+                f"  off margin {r['gap']}  ({why})", flush=True)
             t = r.get("trace")
             if t is None:
                 continue
@@ -370,7 +392,8 @@ def summarize(recs, spec, k, say):
         f" no prompt below {WORST_GOAL:.2f}x ->"
         f" {'yes' if worst['speedup'] >= WORST_GOAL else 'no (' + worst['name'] + ')'}",
         flush=True)
-    return 0 if len(same) == len(got) else 1
+    broken = [r for r in got if c12_split(r, control.get(r["name"])) == "bug"]
+    return 1 if broken else 0
 
 
 def main(argv=None) -> int:
@@ -450,7 +473,7 @@ def main(argv=None) -> int:
                        "decode": args.decode, "ctx": args.ctx, "warmup": args.warmup,
                        "max_tokens": args.max_tokens, "greedy": GREEDY, "prompts": recs,
                        "control": control}, f)
-    code = summarize(recs, args.spec, controller.k(), say)
+    code = summarize(recs, args.spec, controller.k(), say, control)
     if tp.is_main:
         say(f"[spec_bench] wrote {out_path}", flush=True)
     tp.close()

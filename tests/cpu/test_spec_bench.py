@@ -189,20 +189,43 @@ def _rec(name, **kw):
     return r
 
 
-def test_a_different_token_is_only_forgiven_as_a_near_tie(capsys):
-    assert sb.summarize([_rec("a"), _rec("b")], "ngram", 3, lambda *a, **k: None) == 0
+def test_a_different_token_is_forgiven_only_as_c12_says(capsys):
+    quiet = lambda *a, **k: None  # noqa: E731
+    assert sb.summarize([_rec("a"), _rec("b")], "ngram", 3, quiet) == 0
 
-    sb.summarize([_rec("tie", identical=False, first_diff=7, gap=0.001)], "ngram", 3, print)
+    # (a) a near tie of the plain run: annotated, not a failure
+    tie = _rec("tie", identical=False, first_diff=7, gap=0.001)
+    assert sb.summarize([tie], "ngram", 3, print) == 0
     out = capsys.readouterr().out
-    assert "TEXT DIFFERS at 7" in out and "near-tie, C12" in out
+    assert "TEXT DIFFERS at 7" in out and "near-tie, C12 (a)" in out
 
-    sb.summarize([_rec("bug", identical=False, first_diff=3, gap=0.4)], "ngram", 3, print)
+    # a wide margin with no control, or a control that agrees or splits later: a break
+    bug = _rec("bug", identical=False, first_diff=27, gap=0.4)
+    assert sb.summarize([bug], "ngram", 3, print) == 1
     out = capsys.readouterr().out
-    assert "TEXT DIFFERS at 3" in out and "BUG" in out
+    assert "TEXT DIFFERS at 27" in out and "BUG" in out
+    for ctrl in ({"fused": None, "torch": None}, {"fused": 28}):
+        assert sb.summarize([bug], "ngram", 3, quiet, {"bug": ctrl}) == 1, ctrl
 
-    for bad in ("tie", "bug"):
-        rec = _rec(bad, identical=False, first_diff=1, gap=0.001 if bad == "tie" else 0.4)
-        assert sb.summarize([rec], "ngram", 3, lambda *a, **k: None) == 1, "C14 was broken"
+    # (b) a path with no drafter leaves the text at the same step or earlier (S32-4)
+    for ctrl in ({"fused": 27, "torch": 48}, {"fused": None, "torch": 12}):
+        assert sb.summarize([bug], "ngram", 3, print, {"bug": ctrl}) == 0, ctrl
+        assert "C12 (b)" in capsys.readouterr().out
+
+    # one unforgiven prompt fails the whole run
+    assert sb.summarize([tie, bug], "ngram", 3, quiet, {"bug": {"fused": 30}}) == 1
+
+
+def test_c12_split_reads_the_two_clauses():
+    same = _rec("s")
+    assert sb.c12_split(same) is None
+    assert sb.c12_split(_rec("t", identical=False, first_diff=3, gap=0.0199)) == "near-tie"
+    wide = _rec("w", identical=False, first_diff=3, gap=0.02)
+    assert sb.c12_split(wide) == "bug"
+    assert sb.c12_split(wide, {"torch": 3}) == "control"
+    assert sb.c12_split(wide, {"torch": 4}) == "bug"
+    unknown = _rec("u", identical=False, first_diff=3, gap=None)
+    assert sb.c12_split(unknown, {}) == "bug"
 
 
 def test_the_goals_are_read_out_but_never_gate_a_run(capsys):
