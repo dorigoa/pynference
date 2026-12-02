@@ -1,0 +1,119 @@
+== start 22:39:56
+== profile graph-512 (decode=graph prefill=512 prompt=chat-it) try 1 exit 0 (22:41:41)
+[profile] prompt chat-it (78 ids), prefill 512, 20 iterations after 2, decode graph=True fused=True, drafter MTPDrafter
+[profile] prewarm ok T=8
+[profile] decode             34.366 ms   1.000  (the unit)
+[profile] sample one row      0.342 ms   0.010  (x T rows per cycle)
+[profile] broadcast k ids     0.096 ms   0.003  (once per cycle)
+[profile] verify T=2        38.855 ms   1.131   graph 2   rollback  0.881 ms
+[profile] verify T=3        44.311 ms   1.289   graph 3   rollback  0.887 ms
+[profile] verify T=4        53.204 ms   1.548   graph eager   rollback  0.886 ms
+[profile] verify T=5        64.178 ms   1.867   graph eager   rollback  0.889 ms
+[profile] verify T=6        72.556 ms   2.111   graph eager   rollback  0.887 ms
+[profile] verify T=7        80.328 ms   2.337   graph eager   rollback  0.885 ms
+[profile] verify T=8        90.061 ms   2.621   graph eager   rollback  0.893 ms
+[profile] draft k=1         5.958 ms   0.173   0.173/step
+[profile] draft k=2        11.735 ms   0.341   0.171/step
+[profile] draft k=3        17.532 ms   0.510   0.170/step
+[profile] draft k=4        23.403 ms   0.681   0.170/step
+[profile] draft k=5        29.307 ms   0.853   0.171/step
+[profile] draft k=6        34.922 ms   1.016   0.169/step
+[profile] draft k=7        40.877 ms   1.189   0.170/step
+[profile] head step           5.825 ms   0.170  (one proposal token)
+[profile] ngram draft         0.002 ms   0.000  (host only, no head)
+[profile] cost[T] of a cycle, in decode steps (the constants of S34 step 3): T=2 1.3362  T=3 1.6699  T=4 2.103  T=5 2.5982  T=6 3.0195  T=7 3.415  T=8 3.8771
+[profile] wrote results/jobs/S34-1/spec_profile_graph-512.json
+== profile graph-128 (decode=graph prefill=128 prompt=chat-it) try 1 exit 0 (22:42:40)
+[profile] prompt chat-it (78 ids), prefill 128, 20 iterations after 2, decode graph=True fused=True, drafter MTPDrafter
+[profile] prewarm ok T=8
+[profile] decode             33.544 ms   1.000  (the unit)
+[profile] sample one row      0.357 ms   0.011  (x T rows per cycle)
+[profile] broadcast k ids     0.082 ms   0.002  (once per cycle)
+[profile] verify T=2        38.207 ms   1.139   graph 2   rollback  0.863 ms
+[profile] verify T=3        44.033 ms   1.313   graph 3   rollback  0.852 ms
+[profile] verify T=4        52.545 ms   1.566   graph eager   rollback  0.855 ms
+[profile] verify T=5        63.048 ms   1.880   graph eager   rollback  0.859 ms
+[profile] verify T=6        71.031 ms   2.118   graph eager   rollback  0.855 ms
+[profile] verify T=7        78.998 ms   2.355   graph eager   rollback  0.853 ms
+[profile] verify T=8        88.250 ms   2.631   graph eager   rollback  0.858 ms
+[profile] draft k=1         5.992 ms   0.179   0.179/step
+[profile] draft k=2        11.827 ms   0.353   0.176/step
+[profile] draft k=3        17.681 ms   0.527   0.176/step
+[profile] draft k=4        23.502 ms   0.701   0.175/step
+[profile] draft k=5        29.329 ms   0.874   0.175/step
+[profile] draft k=6        35.168 ms   1.048   0.175/step
+[profile] draft k=7        41.041 ms   1.224   0.175/step
+[profile] head step           5.816 ms   0.173  (one proposal token)
+[profile] ngram draft         0.001 ms   0.000  (host only, no head)
+[profile] cost[T] of a cycle, in decode steps (the constants of S34 step 3): T=2 1.3503  T=3 1.7045  T=4 2.1389  T=5 2.631  T=6 3.0488  T=7 3.4665  T=8 3.9234
+[profile] wrote results/jobs/S34-1/spec_profile_graph-128.json
+== profile graph-summarize (decode=graph prefill=512 prompt=summarize) try 1 exit 0 (22:43:40)
+[profile] prompt summarize (513 ids), prefill 512, 20 iterations after 2, decode graph=True fused=True, drafter MTPDrafter
+[profile] prewarm ok T=8
+[profile] decode             34.511 ms   1.000  (the unit)
+[profile] sample one row      0.362 ms   0.011  (x T rows per cycle)
+[profile] broadcast k ids     0.083 ms   0.002  (once per cycle)
+[profile] verify T=2        38.902 ms   1.127   graph 2   rollback  0.880 ms
+[profile] verify T=3        44.541 ms   1.291   graph 3   rollback  0.882 ms
+[profile] verify T=4        53.186 ms   1.541   graph eager   rollback  0.868 ms
+[profile] verify T=5        64.434 ms   1.867   graph eager   rollback  0.869 ms
+[profile] verify T=6        72.489 ms   2.100   graph eager   rollback  0.871 ms
+[profile] verify T=7        80.435 ms   2.331   graph eager   rollback  0.873 ms
+[profile] verify T=8        90.077 ms   2.610   graph eager   rollback  0.862 ms
+[profile] draft k=1         5.979 ms   0.173   0.173/step
+[profile] draft k=2        11.926 ms   0.346   0.173/step
+[profile] draft k=3        17.762 ms   0.515   0.172/step
+[profile] draft k=4        23.612 ms   0.684   0.171/step
+[profile] draft k=5        29.639 ms   0.859   0.172/step
+[profile] draft k=6        35.408 ms   1.026   0.171/step
+[profile] draft k=7        41.341 ms   1.198   0.171/step
+[profile] head step           5.889 ms   0.171  (one proposal token)
+[profile] ngram draft         0.003 ms   0.000  (host only, no head)
+[profile] cost[T] of a cycle, in decode steps (the constants of S34 step 3): T=2 1.333  T=3 1.6757  T=4 2.1009  T=5 2.6016  T=6 3.0158  T=7 3.4196  T=8 3.8763
+[profile] wrote results/jobs/S34-1/spec_profile_graph-summarize.json
+== profile fused-512 (decode=fused prefill=512 prompt=chat-it) try 1 exit 0 (22:44:42)
+[profile] prompt chat-it (78 ids), prefill 512, 20 iterations after 2, decode graph=False fused=True, drafter MTPDrafter
+[profile] prewarm ok T=8
+[profile] decode             41.541 ms   1.000  (the unit)
+[profile] sample one row      0.344 ms   0.008  (x T rows per cycle)
+[profile] broadcast k ids     0.083 ms   0.002  (once per cycle)
+[profile] verify T=2        47.735 ms   1.149   graph eager   rollback  0.897 ms
+[profile] verify T=3        47.600 ms   1.146   graph eager   rollback  0.905 ms
+[profile] verify T=4        53.161 ms   1.280   graph eager   rollback  0.904 ms
+[profile] verify T=5        64.347 ms   1.549   graph eager   rollback  0.903 ms
+[profile] verify T=6        72.514 ms   1.746   graph eager   rollback  0.896 ms
+[profile] verify T=7        80.368 ms   1.935   graph eager   rollback  0.894 ms
+[profile] verify T=8        89.954 ms   2.165   graph eager   rollback  0.895 ms
+[profile] draft k=1         6.023 ms   0.145   0.145/step
+[profile] draft k=2        11.903 ms   0.287   0.143/step
+[profile] draft k=3        17.813 ms   0.429   0.143/step
+[profile] draft k=4        23.669 ms   0.570   0.142/step
+[profile] draft k=5        29.584 ms   0.712   0.142/step
+[profile] draft k=6        35.403 ms   0.852   0.142/step
+[profile] draft k=7        41.269 ms   0.993   0.142/step
+[profile] head step           5.896 ms   0.142  (one proposal token)
+[profile] ngram draft         0.002 ms   0.000  (host only, no head)
+[profile] cost[T] of a cycle, in decode steps (the constants of S34 step 3): T=2 1.3213  T=3 1.4669  T=4 1.7489  T=5 2.164  T=6 2.5083  T=7 2.8428  T=8 3.22
+[profile] wrote results/jobs/S34-1/spec_profile_fused-512.json
+[cost] graph-512       prompt chat-it n_prompt 78 prefill 512
+          decode   34.37  sample    0.34  broadcast    0.10  ngram    0.00  head step    5.83  draft k=3   17.53
+          verify T2:  38.86 T3:  44.31 T4:  53.20 T5:  64.18 T6:  72.56 T7:  80.33 T8:  90.06  graph T2:2 T3:3 T4:None T5:None T6:None T7:None T8:None
+          cost[T] T2=1.34 T3=1.67 T4=2.10 T5=2.60 T6=3.02 T7=3.42 T8=3.88
+          c(T)    T2=1.13 T3=1.29 T4=1.55 T5=1.87 T6=2.11 T7=2.34 T8=2.62   (S33 battery T2=1.14 T4=1.31 T8=2.23)
+[cost] graph-128       prompt chat-it n_prompt 78 prefill 128
+          decode   33.54  sample    0.36  broadcast    0.08  ngram    0.00  head step    5.82  draft k=3   17.68
+          verify T2:  38.21 T3:  44.03 T4:  52.54 T5:  63.05 T6:  71.03 T7:  79.00 T8:  88.25  graph T2:2 T3:3 T4:None T5:None T6:None T7:None T8:None
+          cost[T] T2=1.35 T3=1.70 T4=2.14 T5=2.63 T6=3.05 T7=3.47 T8=3.92
+          c(T)    T2=1.14 T3=1.31 T4=1.57 T5=1.88 T6=2.12 T7=2.36 T8=2.63   (S33 battery T2=1.14 T4=1.31 T8=2.23)
+[cost] graph-summarize prompt summarize n_prompt 513 prefill 512
+          decode   34.51  sample    0.36  broadcast    0.08  ngram    0.00  head step    5.89  draft k=3   17.76
+          verify T2:  38.90 T3:  44.54 T4:  53.19 T5:  64.43 T6:  72.49 T7:  80.44 T8:  90.08  graph T2:2 T3:3 T4:None T5:None T6:None T7:None T8:None
+          cost[T] T2=1.33 T3=1.68 T4=2.10 T5=2.60 T6=3.02 T7=3.42 T8=3.88
+          c(T)    T2=1.13 T3=1.29 T4=1.54 T5=1.87 T6=2.10 T7=2.33 T8=2.61   (S33 battery T2=1.14 T4=1.31 T8=2.23)
+[cost] fused-512       prompt chat-it n_prompt 78 prefill 512
+          decode   41.54  sample    0.34  broadcast    0.08  ngram    0.00  head step    5.90  draft k=3   17.81
+          verify T2:  47.74 T3:  47.60 T4:  53.16 T5:  64.35 T6:  72.51 T7:  80.37 T8:  89.95  graph T2:None T3:None T4:None T5:None T6:None T7:None T8:None
+          cost[T] T2=1.32 T3=1.47 T4=1.75 T5=2.16 T6=2.51 T7=2.84 T8=3.22
+          c(T)    T2=1.15 T3=1.15 T4=1.28 T5=1.55 T6=1.75 T7=1.93 T8=2.17   (S33 battery T2=1.14 T4=1.31 T8=2.23)
+ 22:44:42 up  1:08,  3 users,  load average: 2.39, 4.96, 7.53
+== end 22:44:42 job_rc=0
