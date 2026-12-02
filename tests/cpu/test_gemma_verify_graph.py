@@ -366,3 +366,65 @@ def test_the_tables_are_filled_inside_the_body():
 def test_verify_is_captured_at_the_s29_widths_only():
     assert Gemma4.verify_graph_ts == (2, 3) and len(Gemma4.verify_graph_ts) <= 2, \
         "S29 chose T = 2 with T = 3 as the alternative: at most two graphs"
+
+
+# ---- the transport buffers must be final before a graph records their address ----
+
+class _GatherTP:
+    """A `TP` stand-in that records the messages it is asked to move (shape and dtype: the
+    transport keeps one buffer per purpose **and dtype**, so both say which buffer grows)."""
+
+    def __init__(self, world=2):
+        self.world, self.device, self.msgs = world, "cpu", []
+
+    def all_gather(self, t):
+        self.msgs.append((tuple(t.shape), t.dtype))
+        return t
+
+
+class _GatherModel:
+    """Only what `_prewarm_spec_gather` reads: the shard of the head it owns and the widest
+    block `verify` can send. 262144 / 2 is the Gemma-4 row count of one rank."""
+
+    spec_max = 8
+    v0, v1 = 0, 131072
+    _prewarm_spec_gather = Gemma4._prewarm_spec_gather
+
+    def __init__(self, world=2):
+        self.tp = _GatherTP(world)
+        self._sgather = False
+
+
+def test_the_first_capture_sizes_the_transport_for_the_widest_block():
+    """A graph records the address of the collective buffers it was captured with, and
+    `parallel.TP._buf` hands out a **new** tensor when a bigger message arrives: a graph
+    captured before that reads memory that is gone. So the widest gather of the model --
+    the head of a `spec_max`-wide block, which `--spec-k 7` (S33) will send -- has to be
+    taken once, before the first capture, not left to the first 8-row block."""
+    m = _GatherModel()
+    m._prewarm_spec_gather()
+    assert m.tp.msgs == [((8, 131072), torch.float32)], "spec_max rows of this rank's head"
+    assert m._sgather
+
+
+def test_that_gather_is_taken_once_and_never_with_one_gpu():
+    once = _GatherModel()
+    once._prewarm_spec_gather()
+    once._prewarm_spec_gather()
+    assert once.tp.msgs == [((8, 131072), torch.float32)], "a second call gathers nothing"
+    solo = _GatherModel(world=1)
+    solo._prewarm_spec_gather()
+    assert solo.tp.msgs == [], "with world 1 `all_gather` returns its argument: no buffer"
+
+
+def test_both_captures_take_the_gather_before_the_graph():
+    for name in ("_capture", "_capture_verify"):
+        cap = _fn(name)
+        pre, graph = _calls(cap, "_prewarm_spec_gather"), _calls(cap, "XPUGraph")
+        assert pre and graph and max(pre) < min(graph), \
+            f"{name}: the buffers must be final before a graph records their address"
+
+
+def test_the_flag_starts_unset():
+    assert "_sgather = False" in ast.unparse(_fn("_init_verify")), \
+        "the flag is born with the verify buffers, so the first capture may still gather"

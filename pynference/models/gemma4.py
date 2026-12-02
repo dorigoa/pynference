@@ -405,6 +405,7 @@ class Gemma4:
         self._vkj = [torch.arange(n, dtype=torch.int32, device=dev) for n, _ in self._vlays]
         self._vgraphs: dict = {}       # T -> XPUGraph, captured on the first verify of that T
         self._vgraph_out: dict = {}    # T -> the static [T, n_vocab] the replay writes
+        self._sgather = False          # the widest verify gather taken? (see `_capture`)
         self._vsplt = [self._split_swa if w else self._split_full for _, w in self._vlays]
         self._vws: dict = {}
         self._vnew_k, self._vnew_v, self._vsav_k, self._vsav_v = [], [], [], []
@@ -657,6 +658,27 @@ class Gemma4:
             kc[:, slots[self._vlay[il]]] = sk
             vc[:, slots[self._vlay[il]]] = sv
 
+    def _prewarm_spec_gather(self) -> None:
+        """One all-gather the size of the widest block `verify` can ever send, taken before
+        the first graph of the process is captured (once, from `_capture` and
+        `_capture_verify`).
+
+        `parallel.TP` keeps one persistent buffer per purpose and dtype exactly because
+        oneCCL must not see a new address per message — and `_buf` hands out a **new**
+        tensor when a bigger message arrives (parallel.py). A captured graph records the
+        address it was captured with, so a buffer that grows later leaves every graph
+        captured before it reading memory that is gone. The widest message of this model is
+        the head gather of a `spec_max`-wide block: `decode` and a block up to 4 rows stay
+        under the `1 << 20` floor the buffer starts at (n_vocab/world rows each), so today
+        nothing grows — but `--spec-k spec_max-1` (S33) sends 8-row blocks long after the
+        T = 2, 3 graphs exist. Taking the size here, once, is what makes the graphs
+        permanent. Both ranks reach it from the same host-side decision (3.4)."""
+        if self.tp.world < 2 or self._sgather:
+            return
+        self._sgather = True
+        self.tp.all_gather(torch.zeros(self.spec_max, self.v1 - self.v0,
+                                       dtype=torch.float32, device=self.tp.device))
+
     def _capture_verify(self, T: int) -> None:
         """Capture the `verify` step of `T` rows (S32), the way `_capture` does the decode
         one: warm-up on a side stream first (Triton compile/autotune for this `T`, the
@@ -667,6 +689,7 @@ class Gemma4:
         back afterwards: the step that triggered the capture must see the state it left.
         `n_past` and `_vmark` are not moved by the body, and the tables and the ring save are
         rewritten by the replay, so nothing else needs restoring."""
+        self._prewarm_spec_gather()      # the transport must be final before a capture
         dev, T0 = self.tp.device, self._vT
         state = self._verify_save(T)
         s = torch.xpu.Stream(dev)
@@ -686,6 +709,7 @@ class Gemma4:
         self._vgraph_out[T] = out
 
     def _capture(self):
+        self._prewarm_spec_gather()      # the decode graph may be the first one captured
         dev = self.tp.device
         s = torch.xpu.Stream(dev)
         s.wait_stream(torch.xpu.current_stream(dev))
