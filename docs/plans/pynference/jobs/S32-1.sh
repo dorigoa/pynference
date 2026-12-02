@@ -28,7 +28,8 @@
 #   Ripresa: un processo per i tentativi, e i tentativi dopo il primo portano solo le
 #   lunghezze ancora senza `RES` (`GEMMA_GRAPH_LENGTHS`), con il costo stimato da ciò che
 #   l'ultimo tentativo ha davvero misurato (lezione S31-9: non stimare il peggio teorico).
-#   Niente scritte fuori da $PYI_JOB_OUT. Canaro e suite: job S32-2.
+#   Niente scritte fuori da $PYI_JOB_OUT. Ripetizione dopo le correzioni: job S32-2. Canaro e
+#   suite: job S32-3.
 set -uo pipefail
 OUT="$PYI_JOB_OUT"
 LOG="$OUT/gemma-graph.log"

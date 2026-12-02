@@ -1,0 +1,72 @@
+== start 13:17:54, battery budget 30 min
+== preflight exit 0 (13:17:56): devices 2 [0.0, 0.0]
+-- battery lengths='default(all 5)' start 13:17:56
+-- battery exit 1 (154s, 15 new RES, 13:20:30)
+== CAPTURE 4 (of 4: T2, T3, T4, T8) STATIC 1 RES 15 (of 15: 5 lengths x 3 cases)
+== ALL OK: 0 attempt(s), red lines: 15, ranks OK: 0, ranks FAILED: 2
+== a gate failed (or a rank did not report): the job is red
+RES len=5 T2/g2 kept=1 pos0=5 | rows dmax 0.0e+00 gapmin 0.419 tok 2/2 bit 2/2 | hidden 6.0e+01 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=5 T3/g3 kept=0 pos0=5 | rows dmax 0.0e+00 gapmin 0.991 tok 3/3 bit 3/3 | hidden 8.4e+01 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=5 T2/g3pad kept=1 pos0=5 | rows dmax 2.3e-03 gapmin 0.419 tok 2/2 bit 0/2 | hidden 6.0e+01 | steps dmax 4.8e-02 tok 32/32 bit 0/32 -> C12 step27,hidden
+RES len=1020 T2/g2 kept=0 pos0=1020 | rows dmax 0.0e+00 gapmin 1.000 tok 2/2 bit 2/2 | hidden 1.9e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1020 T3/g3 kept=1 pos0=1020 | rows dmax 0.0e+00 gapmin 0.916 tok 3/3 bit 3/3 | hidden 2.1e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1020 T2/g3pad kept=0 pos0=1020 | rows dmax 6.3e-03 gapmin 1.000 tok 2/2 bit 0/2 | hidden 1.9e+02 | steps dmax 4.9e-01 tok 32/32 bit 0/32 -> C12 step12,step13,step14,step15,step16,step17,step18,step19,step20,step21,step22,step23,step24,step25,step26,step27,step28,step30,step31,hidden
+RES len=1023 T2/g2 kept=0 pos0=1023 | rows dmax 0.0e+00 gapmin 1.000 tok 2/2 bit 2/2 | hidden 1.3e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1023 T3/g3 kept=1 pos0=1023 | rows dmax 0.0e+00 gapmin 1.000 tok 3/3 bit 3/3 | hidden 1.2e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1023 T2/g3pad kept=0 pos0=1023 | rows dmax 3.3e-03 gapmin 1.000 tok 2/2 bit 0/2 | hidden 1.3e+02 | steps dmax 8.0e-02 tok 32/32 bit 0/32 -> C12 step16,step17,step18,hidden
+RES len=1024 T2/g2 kept=0 pos0=1024 | rows dmax 0.0e+00 gapmin 1.000 tok 2/2 bit 2/2 | hidden 1.1e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1024 T3/g3 kept=2 pos0=1024 | rows dmax 0.0e+00 gapmin 1.000 tok 3/3 bit 3/3 | hidden 9.4e+01 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1024 T2/g3pad kept=1 pos0=1024 | rows dmax 3.3e-03 gapmin 1.000 tok 2/2 bit 0/2 | hidden 1.1e+02 | steps dmax 7.9e-02 tok 32/32 bit 0/32 -> C12 step10,step11,step13,step14,step15,step16,step22,step23,step25,step26,step29,step30,hidden
+RES len=1500 T2/g2 kept=1 pos0=1500 | rows dmax 0.0e+00 gapmin 0.255 tok 2/2 bit 2/2 | hidden 1.4e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1500 T3/g3 kept=0 pos0=1500 | rows dmax 0.0e+00 gapmin 0.178 tok 3/3 bit 3/3 | hidden 1.5e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1500 T2/g3pad kept=0 pos0=1500 | rows dmax 1.9e-03 gapmin 0.255 tok 2/2 bit 0/2 | hidden 1.4e+02 | steps dmax 3.3e-03 tok 32/32 bit 0/32 -> C12 hidden
+[gvg] rank 0 FAILED (capture True, static True, C12 False): see the CAPTURE/STATIC/RES lines above
+[gvg] rank 1 FAILED (capture True, static True, C12 False): see the CAPTURE/STATIC/RES lines above
+[gvg] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 13:17:58
+[gvg] level=full lengths=[5, 1020, 1023, 1024, 1500] cases=['T2/g2', 'T3/g3', 'T2/g3pad'] steps=32 time=True window=1024 spec_max=8 max_ctx=8192 graphs=(2, 3) load=33s 13:18:33
+[gvg] warm-up ok, graphs [] ag_out (18446697185497055232, 1048576) 13:18:38
+[gvg] capture: verify_graph_ts=(2, 3), verify graphs at start [], decode graph: False 13:18:38
+CAPTURE T=2 pick=2 graph=True  the capturing step    382.9 ms  the next one 149.54 ms -> OK
+CAPTURE T=3 pick=3 graph=True  the capturing step    329.7 ms  the next one 162.06 ms -> OK
+CAPTURE T=4 pick=None graph=False  the capturing step    181.8 ms  the next one 174.91 ms -> OK
+CAPTURE T=8 pick=None graph=False  the capturing step    247.3 ms  the next one 212.23 ms -> OK
+CAPTURE pick at pos0=max_ctx-1 [(2, None), (3, None), (4, None), (8, None)] (all None: the guard) and at max_ctx-4 [(2, 2), (3, 3), (4, None), (8, None)] (the control), graphs now [2, 3] -> OK
+AGOUT before the first capture (18446697185497055232, 1048576), after (18446697185505443840, 2097152)
+STATIC the rows handed out were rewritten in place by the next replay, the copy kept the earlier ones -> OK
+RES len=5 T2/g2 kept=1 pos0=5 | rows dmax 0.0e+00 gapmin 0.419 tok 2/2 bit 2/2 | hidden 6.0e+01 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=5 T3/g3 kept=0 pos0=5 | rows dmax 0.0e+00 gapmin 0.991 tok 3/3 bit 3/3 | hidden 8.4e+01 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=5 T2/g3pad kept=1 pos0=5 | rows dmax 2.3e-03 gapmin 0.419 tok 2/2 bit 0/2 | hidden 6.0e+01 | steps dmax 4.8e-02 tok 32/32 bit 0/32 -> C12 step27,hidden
+[gvg] len 5 done 13:18:59
+RES len=1020 T2/g2 kept=0 pos0=1020 | rows dmax 0.0e+00 gapmin 1.000 tok 2/2 bit 2/2 | hidden 1.9e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1020 T3/g3 kept=1 pos0=1020 | rows dmax 0.0e+00 gapmin 0.916 tok 3/3 bit 3/3 | hidden 2.1e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1020 T2/g3pad kept=0 pos0=1020 | rows dmax 6.3e-03 gapmin 1.000 tok 2/2 bit 0/2 | hidden 1.9e+02 | steps dmax 4.9e-01 tok 32/32 bit 0/32 -> C12 step12,step13,step14,step15,step16,step17,step18,step19,step20,step21,step22,step23,step24,step25,step26,step27,step28,step30,step31,hidden
+[gvg] len 1020 done 13:19:15
+RES len=1023 T2/g2 kept=0 pos0=1023 | rows dmax 0.0e+00 gapmin 1.000 tok 2/2 bit 2/2 | hidden 1.3e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1023 T3/g3 kept=1 pos0=1023 | rows dmax 0.0e+00 gapmin 1.000 tok 3/3 bit 3/3 | hidden 1.2e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1023 T2/g3pad kept=0 pos0=1023 | rows dmax 3.3e-03 gapmin 1.000 tok 2/2 bit 0/2 | hidden 1.3e+02 | steps dmax 8.0e-02 tok 32/32 bit 0/32 -> C12 step16,step17,step18,hidden
+[gvg] len 1023 done 13:19:30
+RES len=1024 T2/g2 kept=0 pos0=1024 | rows dmax 0.0e+00 gapmin 1.000 tok 2/2 bit 2/2 | hidden 1.1e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1024 T3/g3 kept=2 pos0=1024 | rows dmax 0.0e+00 gapmin 1.000 tok 3/3 bit 3/3 | hidden 9.4e+01 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1024 T2/g3pad kept=1 pos0=1024 | rows dmax 3.3e-03 gapmin 1.000 tok 2/2 bit 0/2 | hidden 1.1e+02 | steps dmax 7.9e-02 tok 32/32 bit 0/32 -> C12 step10,step11,step13,step14,step15,step16,step22,step23,step25,step26,step29,step30,hidden
+[gvg] len 1024 done 13:19:45
+RES len=1500 T2/g2 kept=1 pos0=1500 | rows dmax 0.0e+00 gapmin 0.255 tok 2/2 bit 2/2 | hidden 1.4e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1500 T3/g3 kept=0 pos0=1500 | rows dmax 0.0e+00 gapmin 0.178 tok 3/3 bit 3/3 | hidden 1.5e+02 | steps dmax 0.0e+00 tok 32/32 bit 32/32 -> C12 hidden
+RES len=1500 T2/g3pad kept=0 pos0=1500 | rows dmax 1.9e-03 gapmin 0.255 tok 2/2 bit 0/2 | hidden 1.4e+02 | steps dmax 3.3e-03 tok 32/32 bit 0/32 -> C12 hidden
+[gvg] len 1500 done 13:20:04
+TIME decode  : graph  34.29 ms/step  eager  41.09 ms/step
+TIME T=2      : graph  39.12 ms  eager  47.05 ms  saved  16.9%  c(graph) 1.14  c(eager) 1.15  pick=2  [the step that captured paid   382.9 ms, excluded]
+TIME T=3      : graph  45.07 ms  eager  47.06 ms  saved   4.2%  c(graph) 1.31  c(eager) 1.15  pick=3  [the step that captured paid   329.7 ms, excluded]
+TIME T=4      : graph  53.97 ms  eager  54.03 ms  saved   0.1%  c(graph) 1.57  c(eager) 1.32  pick=None  [the step that captured paid   181.8 ms, excluded]
+TIME T=8      : graph  91.20 ms  eager  91.01 ms  saved  -0.2%  c(graph) 2.66  c(eager) 2.22  pick=None  [the step that captured paid   247.3 ms, excluded]
+[gvg] the goal c(4) <= 1.60 is S31's and is gated in its battery; the c(graph) column above is what one speculative step costs on this path now
+[gvg] rank 0 FAILED (capture True, static True, C12 False): see the CAPTURE/STATIC/RES lines above
+[gvg] rank 1 FAILED (capture True, static True, C12 False): see the CAPTURE/STATIC/RES lines above
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+== battery summary: 5 of 5 lengths reported, 15 RES lines, 5 TIME lines (13:20:30)
+ 13:20:30 up 18:38,  3 users,  load average: 2.59, 8.04, 10.81
+total 16
+-rw-rw-r-- 1 alvise alvise 8916 Dec  2 13:20 gemma-graph.log
+-rw-rw-r-- 1 alvise alvise   21 Dec  2 13:17 preflight.log
+== end 13:20:30 job_rc=1

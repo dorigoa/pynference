@@ -24,6 +24,11 @@ What is checked, and why:
 * the three ways that graph can be wrong are each caught: a row of the block, the hidden rows
   and -- invisible in the rows -- a cache row the `rollback` did not give back, which shows up
   in the decode steps over it.
+* the two step gates of `one_case` are tested apart: a walk that drifts *after* the block while
+  the greedy tokens stay the same is red for a block of the graph's own width (a replay of the
+  same shapes on the same addresses owes its bits) and forgiven for a padded one, where the
+  same math is tiled wider and 32 steps amplify the rounding -- but a padded block that leaves
+  a cache row is still red at the first step, where that row lands.
 * the battery is host-deterministic: two runs print the same text, which is what lets the two
   ranks of the job take the same decisions (3.4).
 """
@@ -93,22 +98,27 @@ class _Model:
     decreasing ramp, so the 10 highest logits are exactly tokens 0..9, the greedy token is 0
     and the near tie of C12 cannot forgive a delta on a row.
 
-    The three deltas are the three ways a captured `verify` can be wrong: a row of the block,
-    the hidden rows the caller keeps, and the cache it leaves behind -- the last one is
-    invisible in the rows and lands on the steps that follow."""
+    The first three deltas are the three ways a captured `verify` can be wrong: a row of the
+    block, the hidden rows the caller keeps, and the cache it leaves behind -- the last one is
+    invisible in the rows and lands on the steps that follow. The fourth is not a defect but a
+    rounding: the walk of steps over a padded block, which every gate but the per-step one
+    already forgives.
+
+    Every delta moves the graph path only -- the eager path is the reference here, exactly as
+    in the worker."""
 
     spec_max, max_ctx = 8, 4096
     v0, v1 = 0, 1000
     verify_graph_ts = (2, 3)          # the class option, as on Gemma4: never an instance one
 
-    def __init__(self, row_delta=0.0, hidden_delta=0.0, state_delta=0.0):
+    def __init__(self, row_delta=0.0, hidden_delta=0.0, state_delta=0.0, walk_delta=0.0):
         self.cfg = types.SimpleNamespace(window=1024)
         self.use_graph = False
         self.n_past, self._vmark, self.last_hidden = 0, None, None
         self._vgraphs, self._graph = {2: object(), 3: object()}, None
         self.calls = []
-        self.d = (row_delta, hidden_delta, state_delta)
-        self.left_bad = False
+        self.d = (row_delta, hidden_delta, state_delta, walk_delta)
+        self.left_bad, self._walk, self._graph_walk = False, 0, False
 
     @property
     def vocab(self):
@@ -131,6 +141,7 @@ class _Model:
         out = self._ramp(T) + (self.d[0] if g else 0.0)
         self.last_hidden = torch.zeros(T, 4) + (self.d[1] if g else 0.0)
         self.left_bad = bool(g and self.d[2])
+        self._walk, self._graph_walk = 0, bool(g)     # the steps after this belong to one path
         self.n_past, self._vmark = pos0 + T, (pos0, T)
         return out
 
@@ -143,8 +154,12 @@ class _Model:
 
     def decode(self, token):
         self.calls.append(("decode", self.use_graph, self.left_bad))   # (kind, use_graph, …)
+        drift = self.d[2] if self.left_bad else 0.0     # a cache row left behind, from step 0
+        if self._graph_walk and self._walk:             # a padded block: the walk drifts after
+            drift += self.d[3]                          # the block, and the tokens stay put
+        self._walk += 1
         self.n_past += 1
-        return self._ramp(1)[0] + (self.d[2] if self.left_bad else 0.0)
+        return self._ramp(1)[0] + drift
 
 
 def test_full_runs_every_length_every_case_and_the_timings():
@@ -248,6 +263,37 @@ def test_a_cache_row_the_graph_left_wrong_shows_up_in_the_steps(base):
     out, say = _say()
     assert not g.one_case(m, _Tok(), list(range(64)), 2, (2,), 0, say)
     assert "rows dmax 0.0e+00" in out[-1] and "C12 step0,step1,step2,step3" in out[-1]
+
+
+def test_a_walk_that_drifts_after_the_block_is_red_only_at_an_equal_shape(base):
+    """The two step gates of `one_case`, apart. A block of the graph's own width is the same
+    kernels on the same addresses, so its steps owe bit-exactness; a padded block is a wider
+    tiling of the same math, and a walk of steps over it amplifies the rounding into numbers no
+    absolute limit would survive (S31 measured that as `drift` and stopped gating it per step).
+    `_Model` shifts every logit of the graph walk after the first, greedy token unchanged: the
+    same numbers, red where the shapes are equal -- and red from `step1`, so `step0` is really
+    compared -- and OK where the graph padded."""
+    g, m = load("full"), _Model(walk_delta=0.5)
+    out, say = _say()
+    assert not g.one_case(m, _Tok(), list(range(64)), 2, (2,), 0, say)
+    assert "steps dmax 5.0e-01" in out[-1] and out[-1].endswith("C12 step1,step2,step3")
+
+    m = _Model(walk_delta=0.5)
+    out, say = _say()
+    assert g.one_case(m, _Tok(), list(range(64)), 2, (3,), 0, say)
+    assert "steps dmax 5.0e-01" in out[-1] and out[-1].endswith("-> OK"), \
+        "the tokens never parted: the walk gate has nothing to say about the rounding"
+
+
+def test_a_padded_block_that_leaves_a_cache_row_is_red_at_the_first_step(base):
+    """The step a padded case still gates: the one right behind the block, where a ring row the
+    `rollback` did not give back lands. Without it the padded case would forgive the one defect
+    the padding makes easier to commit."""
+    g, m = load("full"), _Model(state_delta=0.5)
+    out, say = _say()
+    assert not g.one_case(m, _Tok(), list(range(64)), 2, (3,), 0, say)
+    assert "rows dmax 0.0e+00" in out[-1] and out[-1].endswith("C12 step0"), \
+        "only the first step is named: the ones after it are the walk, and the walk is not gated"
 
 
 def test_a_case_leaves_the_model_as_it_found_it_even_when_it_raises(base):

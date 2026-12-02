@@ -378,6 +378,7 @@ class Gemma4:
         self._nsp_full = triton.cdiv(self.max_ctx, self._split_full)
         self._graph = None
         self._graph_out = None
+        self._graph_hidden = None      # the static [1, D] of C11 the replay writes (see below)
 
     # ---- verify (2 <= T <= spec_max) path: same fused kernels, T rows (C11) ----
     def _init_verify(self):
@@ -405,6 +406,9 @@ class Gemma4:
         self._vkj = [torch.arange(n, dtype=torch.int32, device=dev) for n, _ in self._vlays]
         self._vgraphs: dict = {}       # T -> XPUGraph, captured on the first verify of that T
         self._vgraph_out: dict = {}    # T -> the static [T, n_vocab] the replay writes
+        # T -> the static [T, D] of C11 the same replay writes: a reference has to live as
+        # long as the graph (see `_vgraph_out` above and `verify`, S32)
+        self._vgraph_hidden: dict = {}
         self._sgather = False          # the widest verify gather taken? (see `_capture`)
         self._vsplt = [self._split_swa if w else self._split_full for _, w in self._vlays]
         self._vws: dict = {}
@@ -466,6 +470,7 @@ class Gemma4:
                 self._capture()
             self._graph.replay()
             out = self._graph_out
+            self.last_hidden = self._graph_hidden      # C11: this graph's own rows (see `_capture`)
         self.n_past += 1
         if self.hidden_hook is not None:          # C11: the single token just added
             self.hidden_hook([token], self.last_hidden, pos)
@@ -596,6 +601,9 @@ class Gemma4:
                 self._capture_verify(tg)         # lazy: the first step of this width pays
             self._vgraphs[tg].replay()
             out = self._vgraph_out[tg]
+            # C11: a replay runs no Python, so this is where the graph's own rows become
+            # `last_hidden` -- pointing at the one captured last is what S32-1 caught
+            self.last_hidden = self._vgraph_hidden[tg]
         if n_rows > T:                           # the padding is not part of the block
             out = out[:T]
             self.last_hidden = self.last_hidden[:T]      # C11: the rows of the verify only
@@ -707,6 +715,10 @@ class Gemma4:
         self._vT = T0
         self._vgraphs[T] = g
         self._vgraph_out[T] = out
+        # the hidden rows this graph writes, pinned for the same reason `_vgraph_out` is (see
+        # `_capture`): with two widths captured, `self.last_hidden` alone would hold only the
+        # last one captured, and a replay of the other would leave it reading a freed block
+        self._vgraph_hidden[T] = self.last_hidden
 
     def _capture(self):
         self._prewarm_spec_gather()      # the decode graph may be the first one captured
@@ -721,4 +733,13 @@ class Gemma4:
         g = torch.xpu.XPUGraph()
         with torch.xpu.graph(g):
             self._graph_out = self._decode_body()
+        # Python runs while a capture is recorded, so `self.last_hidden` is now a tensor of the
+        # graph's pool: the address the replay will write. It stays *the graph's* only as long
+        # as something holds it -- the block goes back to the pool the moment the reference is
+        # dropped (any eager body overwrites the attribute), and the next replay would then
+        # write into memory the allocator handed to somebody else. `_graph_out` has always been
+        # pinned here; the hidden rows were not, and job S32-1 read them back stale through
+        # `verify` (rows bit-exact, `last_hidden` off by ~1e2: the pointer was the bug, not the
+        # arithmetic). One reference per graph, for as long as the graph lives.
+        self._graph_hidden = self.last_hidden
         self._graph = g

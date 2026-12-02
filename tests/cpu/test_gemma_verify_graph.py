@@ -9,13 +9,15 @@ real methods of `Gemma4` (`_fill_vtables`, `_pick_verify_graph`, `verify`, `roll
 writes the cache the way `_verify_body` does -- no Triton, no attention, no device.
 
 The one thing a CPU test cannot do is capture: `torch.xpu.XPUGraph` only exists on the PC. So
-the stand-in graph below *wipes the tables before every replay*, which is the invariant that
-would break first if the tables were still filled from the host: only a body that rebuilds
-them can leave them correct. The capture sequence itself (save, warm-up on a side stream,
-capture, restore) is read off the source, like `test_gemma_verify_flow.py` does for the GPU
-worker.
+the stand-in graph below *wipes the tables before every replay* and *writes the buffers of the
+capture that is replaying*, which are the two invariants that would break first: the tables,
+if they were still filled from the host, and the rows a replay leaves behind, if the model
+pointed at the capture made last instead of at the one that just ran -- which is what job
+S32-1 read back. The capture sequence itself (save, warm-up on a side stream, capture,
+restore) is read off the source, like `test_gemma_verify_flow.py` does for the GPU worker.
 """
 import ast
+import gc
 import pathlib
 
 import pytest
@@ -40,10 +42,10 @@ class _Layer:
 
 
 class _Graph:
-    """A stand-in `XPUGraph`: `replay` runs the fake body at the captured width and writes
-    the static output buffer, as a real replay does -- after wiping the tables the body is
-    supposed to rebuild, because a real replay re-runs captured kernels and reads nothing
-    from the host."""
+    """A stand-in `XPUGraph`: `replay` runs the fake body at the captured width and writes the
+    static buffers **of this capture** -- the logits and the hidden rows, because a real replay
+    re-runs captured kernels and reads nothing from the host -- after wiping the tables the body
+    is supposed to rebuild."""
 
     def __init__(self, m, T):
         self.m, self.T = m, T
@@ -52,11 +54,11 @@ class _Graph:
         for t in self.m._vkey:
             t.zero_()
         self.m._v32[1:] = -7
-        self.m._out = self.m._vgraph_out[self.T]
+        self.m._out, self.m._lh = self.m._vgraph_out[self.T], self.m._vgraph_hidden[self.T]
         try:
             self.m._run_body(self.T)
         finally:
-            self.m._out = None
+            self.m._out, self.m._lh = None, None
 
 
 class StubGemma:
@@ -87,10 +89,10 @@ class StubGemma:
         self._v32 = torch.zeros(1 + ncfg, dtype=torch.int32)
         self._vkey = [torch.zeros(n, dtype=torch.int32) for n, _ in self._vlays]
         self._vkj = [torch.arange(n, dtype=torch.int32) for n, _ in self._vlays]
-        self._vgraphs, self._vgraph_out = {}, {}
+        self._vgraphs, self._vgraph_out, self._vgraph_hidden = {}, {}, {}
         self._vsav_k = [torch.zeros(1, self.spec_max, 2) for _ in self.layers]
         self._vsav_v = [torch.zeros(1, self.spec_max, 2) for _ in self.layers]
-        self._out = None
+        self._out, self._lh = None, None    # the buffers of the graph replaying right now
         self.last_hidden = None
         self.n_past, self._vmark, self._vT = 0, None, 2
         self.bodies, self.captures = [], []
@@ -134,10 +136,12 @@ class StubGemma:
             kc[:, slots] = kv
             vc[:, slots] = kv + 1.0
         vals = (pos0 + torch.arange(T, dtype=torch.float32))[:, None].repeat(1, N_V)
-        self.last_hidden = vals[:, :2]
-        if self._out is None:                           # eager: a fresh tensor, as the body
+        if self._lh is None:                            # eager: fresh tensors, as the body
+            self.last_hidden = vals[:, :2]
             return vals
-        self._out.copy_(vals)                           # graph: the static buffer, rewritten
+        self._out.copy_(vals)                           # graph: its own buffers, rewritten
+        self._lh.copy_(vals[:, :2])                     # ... both of them, C11 included
+        self.last_hidden = self._lh
         return self._out
 
     def _verify_body(self):
@@ -147,6 +151,14 @@ class StubGemma:
         self.captures.append(T)
         self._vgraphs[T] = _Graph(self, T)
         self._vgraph_out[T] = torch.zeros(T, N_V)
+        self._vgraph_hidden[T] = torch.zeros(T, 2)
+        state = self._verify_save(T)                    # that pass writes real rows, as the
+        self._out, self._lh = self._vgraph_out[T], self._vgraph_hidden[T]
+        try:                                            # warm-up and the capture of the real
+            self._run_body(T)                           # one: the buffers it names become this
+        finally:                                        # graph's static ones, the cache back
+            self._out, self._lh = None, None
+            self._verify_restore(state)
 
     # the real methods, unbound
     _fill_vtables = Gemma4._fill_vtables
@@ -240,7 +252,9 @@ def test_the_first_block_of_a_width_captures_once():
         m.verify([4, 5])
         m.rollback(pos0 + 1)
     assert m.captures == [2], "captured lazily on the first block of that width, then replayed"
-    assert [b["T"] for b in m.bodies] == [2, 2, 2]
+    assert [b["T"] for b in m.bodies] == [2, 2, 2, 2], \
+        "one pass for the capture itself, then one replay per block: the real capture runs" \
+        " two warm-up passes more, which the source test reads off `_capture_verify`"
 
 
 # ---- the padding of a proposal shorter than the graph ----
@@ -298,6 +312,66 @@ def test_the_padding_is_a_property_of_the_graph_not_of_verify():
     out = m.verify([7, 8])
     assert m.bodies[-1]["T"] == 2 and out.shape == (2, N_V)
     assert m._vmark == (pos0, 2)
+
+
+# ---- the buffers a replay writes belong to the graph that captured them (job S32-1) ----
+
+def test_each_graph_gives_back_its_own_hidden_rows():
+    """C11 rows, not logits: the drafter of S33 reads `last_hidden`, and a replay runs no
+    Python, so only the call that replayed can say which rows are now real. Job S32-1 captured
+    T = 2 and T = 3 and found the logits bit-exact and `last_hidden` off by ~1e2 -- the
+    attribute still held the capture made last, so every replay of the other width reported
+    memory the allocator had been given back."""
+    m = StubGemma()
+    _prep(m, _ids())
+    pos = m.n_past
+    m.verify([7, 8])                                    # the first T=2 block captures g2
+    assert m.last_hidden is m._vgraph_hidden[2], "the rows the replay wrote, not a copy"
+    assert m.last_hidden[:, 0].tolist() == [float(pos), float(pos + 1)]
+    m.verify([7, 8, 9])                                 # the first T=3 block captures g3
+    assert m.last_hidden is m._vgraph_hidden[3]
+    assert m._vgraph_hidden[3] is not m._vgraph_hidden[2]
+    assert m._vgraph_hidden[2][:, 0].tolist() == [float(pos), float(pos + 1)], \
+        "g3 was captured with g3's buffer: capturing a width cannot move another's rows"
+    m.verify([4, 5])                                    # back on g2: its own rows, again
+    assert m.last_hidden is m._vgraph_hidden[2] and m.last_hidden is not m._vgraph_hidden[3]
+    assert m.last_hidden[:, 0].tolist() == [float(pos + 5), float(pos + 6)]
+
+
+def test_a_padded_block_gives_back_the_rows_of_the_graph_it_ran_on():
+    """The padding is cut from the graph's own rows, so what the caller keeps is a **view** of
+    a pinned buffer: valid for as long as the graph lives, and stopping before the row the
+    padding wrote."""
+    m = StubGemma()
+    m.verify_graph_ts = (3,)
+    _prep(m, _ids())
+    pos = m.n_past
+    m.verify([7, 8])
+    rows, buf = m.last_hidden, m._vgraph_hidden[3]
+    assert rows.shape == (2, 2) and rows.storage_offset() == buf.storage_offset() \
+        and rows.untyped_storage().data_ptr() == buf.untyped_storage().data_ptr()
+    assert rows[:, 0].tolist() == [float(pos), float(pos + 1)]
+    assert float(buf[2, 0]) == float(pos + 2), "the padding row is still in the graph's rows"
+
+
+def test_the_buffers_a_replay_writes_live_as_long_as_the_graph():
+    """A graph-pool block returns to the allocator the moment the last reference to it drops,
+    and the next replay would then write memory somebody else was handed. So every buffer the
+    replay writes -- logits **and** hidden rows -- is pinned by the model for the life of the
+    graph, and the address a caller was given never changes."""
+    m = StubGemma()
+    _prep(m, _ids())
+    m.verify([7, 8])
+    out, hid = m._vgraph_out[2], m._vgraph_hidden[2]
+    for _ in range(4):                                  # more blocks, and the allocator busy
+        m.verify([7, 8])
+        m.rollback(m.n_past - 1)                        # one row accepted: a row further on
+        junk = [torch.randn(96, 96) for _ in range(8)]
+        del junk
+        gc.collect()
+    assert m._vgraph_out[2] is out and m._vgraph_hidden[2] is hid
+    assert m.last_hidden.untyped_storage().data_ptr() == hid.untyped_storage().data_ptr()
+    assert m.last_hidden.data_ptr() == hid.data_ptr()
 
 
 # ---- what the capture owes the cache ----
@@ -428,3 +502,39 @@ def test_both_captures_take_the_gather_before_the_graph():
 def test_the_flag_starts_unset():
     assert "_sgather = False" in ast.unparse(_fn("_init_verify")), \
         "the flag is born with the verify buffers, so the first capture may still gather"
+
+
+# ---- the references a capture owes the rows it leaves behind (job S32-1) ----
+
+def _writes(name, target):
+    """`{value: lineno}` of every plain `target = value` in a function of the model."""
+    return {ast.unparse(n.value): n.lineno for n in ast.walk(_fn(name))
+            if isinstance(n, ast.Assign)
+            and any(ast.unparse(t) == target for t in n.targets)}
+
+
+def test_a_capture_keeps_a_reference_to_the_rows_it_leaves():
+    """Python runs while a capture is recorded, so the hidden rows the body names are memory of
+    the graph's pool: dropped, the allocator takes the block back and the next replay writes
+    what it has meanwhile handed to somebody else. `_graph_out` was always pinned; the rows
+    were not, and that is the difference between the logits of job S32-1 (bit-exact) and its
+    `last_hidden` (off by ~1e2)."""
+    for name, pin in (("_capture_verify", "self._vgraph_hidden[T]"),
+                      ("_capture", "self._graph_hidden")):
+        assert list(_writes(name, pin)) == ["self.last_hidden"], \
+            f"{name}: pin the rows the capture named, exactly as it pins the logits"
+    assert "_vgraph_hidden: dict = {}" in ast.unparse(_fn("_init_verify")), \
+        "one reference per captured width, born with the verify buffers"
+
+
+def test_the_replay_paths_point_last_hidden_at_their_own_graph():
+    """A replay runs no Python, so the public attribute of C11 has to be re-pointed by the call
+    that replayed, at the buffer **that** graph writes -- and before the padding cuts the rows,
+    which has to slice the fresh ones."""
+    v = _writes("verify", "self.last_hidden")
+    assert "self._vgraph_hidden[tg]" in v, "the rows of the graph that just replayed"
+    assert "self.last_hidden[:T]" in v, "and the rows of the block only, as everywhere else"
+    assert v["self._vgraph_hidden[tg]"] < v["self.last_hidden[:T]"], \
+        "re-point first: the padding slice must cut the graph's rows, not the stale ones"
+    assert list(_writes("decode", "self.last_hidden")) == ["self._graph_hidden"], \
+        "the same rule on the decode path, where `_capture` pins the [1, D] of C11"

@@ -51,6 +51,26 @@ in one pass, and the answer stays exactly the same. A model without `verify`
 warns and generates token at a time. `python -m pynference.cli generate`
 takes the same options as `python -m pynference.generate`.
 
+With `--decode graph` (the default) the `verify` pass is captured as a graph too,
+at the two widths of `Gemma4.verify_graph_ts` (`(2, 3)`): the first block of a
+width pays its capture — one step, ~0.3–0.4 s, excluded from the numbers of
+`bench/spec_bench.py` by `--warmup` — the blocks after it replay. A proposal
+shorter than the width that runs it is completed with its last token and the extra
+rows count as rejected, so the ring rows the padding wrote are given back by the
+`rollback` and the answer cannot change; a block wider than both widths runs
+eager. The battery that checks a replay against the eager body of the same model —
+the block's logits, the hidden rows `verify` leaves behind, and the 32 decode steps
+after the `rollback` — is `tests/gpu/test_gemma_verify_graph.py`:
+
+```bash
+scripts/remote.sh 'GEMMA_VERIFY_LEVEL=short python -m pytest -q tests/gpu/test_gemma_verify_graph.py'
+```
+
+`GEMMA_VERIFY_LEVEL=full` runs the whole battery (lengths 5, 1020, 1023, 1024,
+1500; T = 2 on its graph, T = 3 on its graph, T = 2 padded onto the wider one; the
+milliseconds per T), `GEMMA_GRAPH_LENGTHS="1023,1500"` reruns a few lengths after
+an attempt that died part-way. Needs the two GPUs.
+
 ### OpenAI-compatible server
 
 ```bash

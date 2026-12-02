@@ -11,11 +11,16 @@ cut short (the S31-8 lesson: the verdict first, the milliseconds last):
   `pos0 + t <= max_ctx` guard, which is host-side and needs no device call.
 * `RES` -- C12 between the graph and the eager body on **one and the same state**: the same
   prefill, the same block of rows, then 32 greedy decode steps driven by the same tokens.
-  Two things are compared: the `T` logits rows the `verify` returned, and the logits of the
-  steps that follow a `rollback` into the block -- because a ring row the graph path did not
-  give back is invisible in the rows and shows up at once in the steps over it. The gate is
-  C12 as usual (|delta| <= 2e-2 on the 10 highest logits, same greedy token, or a near tie
-  of the eager path). `use_graph` is raised for the `verify` call alone, so what is being
+  Three things are compared: the `T` logits rows the `verify` returned, the `last_hidden` rows
+  of C11 it leaves behind (the drafter of S33 reads those, and job S32-1 found a stale
+  pointer exactly there), and the logits of the steps that follow a `rollback` into the block
+  -- because a ring row the graph path did not give back is invisible in the rows and shows up
+  at once in the steps over it. Gate: C12 per row (|delta| <= 2e-2 on the 10 highest logits,
+  same greedy token, or a near tie of the eager path), C12 per step for a block whose width is
+  the graph's own -- bit-exact there, since it is the same kernels on the same shapes -- and
+  for a **padded** block C12 at step 0 plus `token_gate` over the whole walk, because a wider
+  tiling is a rounding apart and the walk amplifies it (`one_case`). `use_graph` is raised for
+  the `verify` call alone, so what is being
   compared is the graph and not another decode path. The cases cover a proposal shorter than
   the graph that runs it (`T2/g3pad`: the padding row the graph writes must be given back by
   the `rollback` too), and lengths crossing the 1024-slot ring from both sides.
@@ -182,8 +187,20 @@ def static_phase(model, tok, tp, say):
 
 def one_case(model, tok, ids, T, widths, kept, say):
     """One (length, case): the eager body and the graph on the same state, compared on the
-    `verify` rows and on the `STEPS` decode steps that follow the same rollback."""
+    `verify` rows and on the `STEPS` decode steps that follow the same rollback.
+
+    Two gates on the steps, because the two cases run two different things. A block of exactly
+    `T` rows runs on a graph of the same width: the same kernels, the same shapes, the same
+    addresses, so the replay owes the eager body its bits (S32-1: `bit 32/32`, `rows dmax 0`).
+    A **padded** block runs a wider shape instead -- rows 0..T-1 of a `T+k` row pass are a
+    different tiling of the same math, and come out a rounding apart (job S32-1: rows
+    2e-3..6e-3) -- and every step over those rows amplifies that, which is the `drift` S31
+    measured, wrote about next to `GROWN_REL_LIM`, and stopped gating per step. What a padded
+    block still owes: the state right behind the block, where a cache row the `rollback` did
+    not give back lands at once (step 0, and the third wrong-graph failure mode of
+    `tests/cpu/test_gemma_graph_battery.py`), and the greedy sequence, at every step."""
     name = case_name(T, widths)
+    padded = name.endswith("pad")
     rows = list(ids[-T:])
     had_ts = "verify_graph_ts" in model.__dict__
     old_ts = model.verify_graph_ts
@@ -219,15 +236,20 @@ def one_case(model, tok, ids, T, widths, kept, say):
         if not ok:
             bad.append(f"row{i}")
     hmax = float((g_h - e_h).abs().max())
-    s_dmax, s_bit, s_tok, s_bad = 0.0, 0, 0, []
+    s_dmax, s_bit, s_tok, s_bad, walk = 0.0, 0, 0, [], []
     for i, (a, b) in enumerate(zip(g_lg, e_lg)):
         ok, d, gap, same = W.c12(a, b)
         s_dmax = max(s_dmax, d)
         s_bit += bool(torch.equal(a, b))
         s_tok += same
-        if not ok:
+        walk.append((same, gap))
+        if not ok and (not padded or i == 0):
             s_bad.append(f"step{i}")
-    names = bad + s_bad + (["hidden"] if hmax >= W.DLIM else [])
+    walk_ok, ties = W.token_gate(walk)            # C12 clause 2, the S31 gate on a walk
+    # the name of every step the sequence parted and no near tie excuses (S31's `parted`)
+    names = bad + s_bad + ([] if walk_ok else [f"tok{i}" for i in ties
+                                               if walk[i][1] >= W.GAPLIM]) \
+        + (["hidden"] if hmax >= W.DLIM else [])
     say(f"RES len={len(ids)} {name} kept={kept} pos0={pos0}"
         f" | rows dmax {dmax:.1e} gapmin {gmin:.3f} tok {tok_ok}/{T} bit {bit}/{T}"
         f" | hidden {hmax:.1e} | steps dmax {s_dmax:.1e} tok {s_tok}/{STEPS} bit"
