@@ -107,6 +107,21 @@ def test_a_kind_the_option_does_not_offer_is_refused(bench):
         sb.main(["-m", "fake.gguf", "--spec", "off"])
 
 
+def test_the_head_file_option_reaches_the_pair(bench, monkeypatch):
+    """C15 measures what the chat and the server run, so `--spec mtp` has to be able to
+    name its head file here too (S33 step 4)."""
+    seen: dict = {}
+    real = sb.make_spec
+
+    def spy(kind, k, model, warn=lambda msg: None, draft_model=None):
+        seen.update(kind=kind, draft_model=draft_model)
+        return real(kind, k, model, warn, draft_model)
+
+    monkeypatch.setattr(sb, "make_spec", spy)
+    _run(bench, ["--spec", "ngram", "--spec-draft-model", "/x/mtp.gguf"])
+    assert seen == {"kind": "ngram", "draft_model": "/x/mtp.gguf"}
+
+
 # ---- what it does ----
 
 def test_both_answers_are_measured_on_the_same_prompt_in_one_process(bench, capsys):

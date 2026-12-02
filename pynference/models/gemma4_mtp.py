@@ -34,6 +34,7 @@ is what keeps their greedy choices equal.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 
 import numpy as np
@@ -288,3 +289,31 @@ class Gemma4MTP:
             cur = (attn_out + rms_norm(f, L.post_ffn_norm, c.eps)) * L.out_scale
         z = rms_norm(cur, self.output_norm, c.eps)            # C11's norm, shared by both exits
         return self.tp.all_gather(self.lm_head(z))[0], self.post(z)
+
+
+DRAFT_MODEL = "/nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q8_0.gguf"
+# the `gemma4-assistant` file of plan 3.1, the one that goes with the Gemma target: what
+# `--spec-draft-model` falls back to.
+
+
+def load_head(path: str | None, target: Gemma4, tp: TP | None = None) -> Gemma4MTP:
+    """Open a `gemma4-assistant` GGUF and build it against an already loaded target.
+
+    Called by `--spec mtp` through `pynference.spec.make_spec`, which every rank of a
+    tensor-parallel run calls with the same arguments: the file is opened and read the
+    same way on each of them (3.4), and the head is built *after* the target because it
+    reads the target's cache and takes its `max_ctx`.
+
+    `path` defaults to `DRAFT_MODEL`. A file that is not there is an error naming it, not
+    a quiet fall back to the slow path: the point of the default is that a plain
+    `--spec mtp` works on an installed machine, and that is only worth anything if a
+    missing file says so."""
+    path = DRAFT_MODEL if path is None or not str(path).strip() else str(path)
+    if not os.path.exists(path):
+        what = "the default nextn head (--spec-draft-model names another)" if path == DRAFT_MODEL \
+            else "the file --spec-draft-model names"
+        raise FileNotFoundError(f"{what} was not found: {path}")
+    g = GGUFFile(path)
+    if g.arch != "gemma4-assistant":
+        raise ValueError(f"{path} is a {g.arch!r} model, not a gemma4-assistant nextn head")
+    return Gemma4MTP(g, target, tp)

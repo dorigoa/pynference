@@ -3,7 +3,8 @@
 Two GPUs (inside a job):
 
   torchrun --nproc_per_node=2 bench/spec_bench.py -m MODEL.gguf \
-      [--spec ngram] [--spec-k 3] [-o OUT.json] [--ctx 1024] [--max-tokens 256]
+      [--spec ngram|mtp] [--spec-k 3] [--spec-draft-model HEAD.gguf] \
+      [-o OUT.json] [--ctx 1024] [--max-tokens 256]
 
 For every prompt of `tests/golden/spec_prompts.json` (S29: 6 prompts, greedy,
 256 tokens) the answer is generated **in the same process and the same model**
@@ -403,6 +404,9 @@ def main(argv=None) -> int:
                     help="the drafter to measure against the plain loop (C15 always runs both)")
     ap.add_argument("--spec-k", type=int, default=3,
                     help="tokens proposed per step (default 3, as in the CLI and the server)")
+    ap.add_argument("--spec-draft-model", default=None,
+                    help="nextn head GGUF for --spec mtp (default: the head file of the "
+                         "target's architecture, an error if it is not there)")
     ap.add_argument("--ctx", type=int, default=1024, help="max context length")
     ap.add_argument("--max-tokens", type=int, default=256,
                     help="tokens per answer (the S29 golden prompts were generated with 256)")
@@ -430,7 +434,8 @@ def main(argv=None) -> int:
     # one pair for the whole bench, so the controller's counters are cumulative and a
     # record can report the deltas of its own prompt (this is what the chat/server build)
     drafter, controller = make_spec(args.spec, args.spec_k, model,
-                                    lambda msg: say(f"[spec_bench] {msg}"))
+                                    lambda msg: say(f"[spec_bench] {msg}"),
+                                    args.spec_draft_model)
     if drafter is None:
         say(f"[spec_bench] --spec {args.spec} is not available on this model"
             f" (spec_max {getattr(model, 'spec_max', 0)}): nothing to measure")

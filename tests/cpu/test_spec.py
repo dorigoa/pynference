@@ -241,12 +241,17 @@ def test_ngram_proposals_come_from_the_context():
                 assert t in seq
 
 
-def test_the_drafter_module_imports_nothing_but_torch():
+def test_the_drafter_module_imports_nothing_but_torch_and_the_heads_it_offers():
     """3.4: no clock, no random, no device calls: the two ranks must decide the same
     draft, so the module stays pure code. `torch` is allowed (S33) because `MTPDrafter`
     needs tensors both to read the target's hidden state and to hand its proposals to
     `tp.broadcast` — the talking is the collective's job, and nothing here picks a token
-    off a wall clock or a half-remembered device read."""
+    off a wall clock or a half-remembered device read.
+
+    The one other name is the model module `--spec mtp` builds its head from (S33 step 4),
+    imported inside the function that does it: a file read and a weight load, no decision,
+    and taken identically on every rank because `make_spec` is called with the same
+    arguments there too."""
     tree = ast.parse((ROOT / "pynference" / "spec.py").read_text())
     names = []
     for node in ast.walk(tree):
@@ -254,7 +259,7 @@ def test_the_drafter_module_imports_nothing_but_torch():
             names += [alias.name for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
             names.append(node.module)
-    assert names == ["__future__", "torch"], names
+    assert sorted(names) == ["__future__", "models.gemma4_mtp", "torch"], names
     assert "time" not in names and "random" not in names and "os" not in names
     src = (ROOT / "pynference" / "spec.py").read_text()
     assert "xpu" not in src and "cuda" not in src, "no device in the drafter module"

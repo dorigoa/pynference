@@ -1,4 +1,5 @@
-"""S32 step 2: the `--spec off|ngram` / `--spec-k N` option, checked on the CPU.
+"""The `--spec off|ngram|mtp` / `--spec-k N` / `--spec-draft-model FILE` options (S32
+step 2, S33 step 4), checked on the CPU.
 
 The option does three things and all three are decidable without a device: what the two
 entry points accept (defaults `off` and 3), what pair `make_spec` hands the `Engine`
@@ -12,6 +13,7 @@ goes on token at a time, so `off` and `ngram` must produce the *same* text on th
 prompt (C12/C14 again, here with the `FakeModel`). The real timing and the real Gemma
 answer live in the S32-2 job."""
 import ast
+import os
 import pathlib
 
 import pytest
@@ -20,7 +22,8 @@ from fake_model import GREEDY, FakeModel, FakeTok
 from pynference import cli, server
 from pynference.cli import _spec_note
 from pynference.engine import Engine
-from pynference.spec import SPEC_KINDS, NGramDrafter, SpecController, make_spec
+from pynference.spec import (SPEC_KINDS, MTPDrafter, NGramDrafter, SpecController,
+                             make_spec)
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ENTRY_POINTS = [(ROOT / "pynference" / "cli.py", "_chat"),
@@ -104,7 +107,7 @@ def test_a_k_that_proposes_nothing_is_off_with_extra_steps(k):
 
 def test_a_kind_that_does_not_exist_yet_is_a_usage_error():
     with pytest.raises(ValueError, match="SPEC_KINDS|--spec"):
-        make_spec("mtp", 3, FakeModel())
+        make_spec("ngrammtp", 3, FakeModel())
 
 
 # ---- what the two entry points offer ----
@@ -128,15 +131,134 @@ def test_every_kind_the_option_offers_parses(parse, kind):
 
 
 @pytest.mark.parametrize("parse", PARSERS)
+def test_the_head_file_option_defaults_to_the_architecture_s_own(parse):
+    """No path means the default of the target's own module, which is a decision the
+    entry point cannot take (it does not know the architectures): it hands None."""
+    assert _kinds(parse, []).spec_draft_model is None
+    args = _kinds(parse, ["--spec", "mtp", "--spec-draft-model", "/x/mtp.gguf"])
+    assert args.spec == "mtp" and args.spec_draft_model == "/x/mtp.gguf"
+
+
+@pytest.mark.parametrize("parse", PARSERS)
 def test_a_kind_the_option_does_not_offer_is_refused(parse):
     with pytest.raises(SystemExit):
-        _kinds(parse, ["--spec", "mtp"])
+        _kinds(parse, ["--spec", "ngrammtp"])
     with pytest.raises(SystemExit):
         _kinds(parse, ["--spec-k", "three"])
 
 
 def test_the_option_list_is_the_drafters_that_exist():
-    assert SPEC_KINDS == ("off", "ngram")
+    assert SPEC_KINDS == ("off", "ngram", "mtp")
+
+
+# ---- --spec mtp: the head file the option names (S33 step 4) ----
+
+class _Gemma:
+    """The shape of a loaded target `make_spec` looks at: `spec_max`, and the GGUF it came
+    from, whose `arch` is what decides which nextn head fits it."""
+    spec_max = 8
+
+    class g:
+        arch = "gemma4"
+
+
+@pytest.fixture
+def heads(monkeypatch):
+    """A stand-in for `gemma4_mtp.load_head`: `spec.py` imports it inside the function, so
+    the module attribute is what a call reads. Records what the ranks asked for."""
+    from pynference.models import gemma4_mtp
+
+    calls: list[tuple] = []
+
+    class _Head:
+        target = None
+        tp = "tp"
+
+    def fake(path, target, tp=None):
+        calls.append((path, target, tp))
+        head = _Head()
+        head.target, head.tp = target, "tp"
+        return head
+
+    monkeypatch.setattr(gemma4_mtp, "load_head", fake)
+    return calls
+
+
+def test_mtp_loads_the_head_of_the_target_and_wraps_it(heads):
+    model = _Gemma()
+    drafter, controller = make_spec("mtp", 3, model)
+    assert isinstance(drafter, MTPDrafter) and drafter.model is model
+    assert isinstance(controller, SpecController) and controller.k() == 3
+    assert heads == [(None, model, None)], "the option's path, the target, once"
+
+
+@pytest.mark.parametrize("path", ["mtp.gguf", "/x/mtp.gguf"])
+def test_the_draft_model_option_reaches_the_loader(heads, path):
+    make_spec("mtp", 3, _Gemma(), draft_model=path)
+    assert heads[0][0] == path
+
+
+def test_mtp_still_respects_what_verify_can_take(heads):
+    class _Room4(_Gemma):
+        spec_max = 4
+
+    _, controller = make_spec("mtp", 9, _Room4())
+    assert controller.k() == 3
+
+
+@pytest.mark.parametrize("model", [_NoVerify(), _Half(), _Old()])
+def test_mtp_on_a_model_that_cannot_verify_a_block_never_opens_a_file(model, heads):
+    notes: list[str] = []
+    assert make_spec("mtp", 3, model, notes.append) == (None, None)
+    assert heads == [] and len(notes) == 1 and "spec_max" in notes[0]
+
+
+def test_mtp_on_a_kind_that_has_no_head_says_which_arch_it_knows():
+    with pytest.raises(ValueError, match="gemma4"):
+        make_spec("mtp", 3, FakeModel())          # FakeModel came from no GGUF
+
+
+def test_a_draft_model_for_another_kind_is_said_so():
+    notes: list[str] = []
+    drafter, _ = make_spec("ngram", 3, FakeModel(), notes.append, "mtp.gguf")
+    assert isinstance(drafter, NGramDrafter)
+    assert len(notes) == 1 and "--spec-draft-model" in notes[0]
+    notes = []
+    assert make_spec("off", 3, FakeModel(), notes.append, "mtp.gguf") == (None, None)
+    assert len(notes) == 1 and "--spec-draft-model" in notes[0]
+
+
+def test_the_default_head_file_is_the_one_of_plan_3_1():
+    from pynference.models.gemma4_mtp import DRAFT_MODEL
+    assert DRAFT_MODEL == "/nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q8_0.gguf"
+
+
+def test_a_head_file_that_is_not_there_names_itself():
+    from pynference.models import gemma4_mtp
+    with pytest.raises(FileNotFoundError, match="not found"):
+        gemma4_mtp.load_head("/nonexistent/mtp-gemma-4.gguf", None)
+
+
+@pytest.mark.skipif(not os.path.exists(
+        "/nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q8_0.gguf"),
+        reason="the nextn head file of plan 3.1 lives only on the PC (/nvme)")
+def test_the_default_head_file_is_really_a_nextn_head():
+    """The default is a path, so it is a promise about this machine: check the file is the
+    architecture the loader accepts, or `--spec mtp` dies at startup with a confusing name."""
+    from pynference.gguf import GGUFFile
+    from pynference.models.gemma4_mtp import DRAFT_MODEL
+    assert GGUFFile(DRAFT_MODEL).arch == "gemma4-assistant"
+
+
+def test_a_head_file_of_the_wrong_architecture_is_refused(tmp_path, monkeypatch):
+    from pynference.models import gemma4_mtp
+
+    gguf = tmp_path / "head.gguf"
+    gguf.write_bytes(b"gguf")
+    monkeypatch.setattr(gemma4_mtp, "GGUFFile",
+                        lambda path: type("G", (), {"arch": "gemma4"})())
+    with pytest.raises(ValueError, match="gemma4-assistant"):
+        gemma4_mtp.load_head(str(gguf), None)
 
 
 # ---- the text the option decides must not depend on it ----
@@ -215,3 +337,12 @@ def test_drafter_and_controller_are_built_before_the_followers_branch(path, fn):
     assert any("drafter" in ast.unparse(e) and "controller" in ast.unparse(e)
                for e in engines), "the Engine of every rank gets the pair"
     assert _calls(split[0], "follow"), "and the followers take the plain replay path"
+
+
+@pytest.mark.parametrize("path,fn", ENTRY_POINTS)
+def test_the_head_file_option_is_handed_to_the_pair_like_every_other_spec_option(path, fn):
+    """`--spec-draft-model` decides which file each rank opens, so it must reach
+    `make_spec` there, and nowhere else: the entry point cannot know the default."""
+    node = _fn(path.read_text(encoding="utf-8"), fn)
+    assert any("spec_draft_model" in ast.unparse(c) for c in _calls(node, "make_spec")), \
+        f"{fn}: the option must reach the pair, or a rank would load another head"

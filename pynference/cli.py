@@ -11,10 +11,12 @@ Chat (`chat` subcommand): rank 0 reads the user's lines (stdin, or `--script`
 FILE with one turn per line) and broadcasts commands over the engine control
 channel (C4); the other ranks just `follow()`. Slash commands: /reset,
 /system TEXT, /exit. After every answer one line of statistics.
-`--spec off|ngram` (default `off`) and `--spec-k N` (default 3) pick the
+`--spec off|ngram|mtp` (default `off`) and `--spec-k N` (default 3) pick the
 speculative path (contract C14): the n-gram drafter proposes up to N tokens the
 context already repeated, `verify` checks them in one pass, and the text stays
-the same; a model without `verify` warns and generates token at a time.
+the same; a model without `verify` warns and generates token at a time. `mtp`
+runs the nextn head the model ships beside itself, from `--spec-draft-model
+FILE` (default: the head file of that architecture, an error if it is missing).
 `--show-reasoning` prints the model's reasoning before the answer (GPT-OSS
 analysis channel, Qwen think block); `--no-reasoning` renders the prompt
 without thinking. Families without a splitter (Gemma 4) are unaffected.
@@ -64,9 +66,13 @@ def _chat_argv(argv: list[str]) -> argparse.Namespace:
                     help="decode path (as in pynference.generate)")
     ap.add_argument("--spec", choices=list(SPEC_KINDS), default="off",
                     help="speculative decoding: ngram proposes what the context already "
-                         "repeated, and the model checks it one row per token (off = today)")
+                         "repeated, mtp runs the model's own nextn head, and the model "
+                         "checks every proposal one row per token (off = today)")
     ap.add_argument("--spec-k", type=int, default=3,
-                    help="tokens proposed per step with --spec ngram (default 3)")
+                    help="tokens proposed per step with --spec ngram/mtp (default 3)")
+    ap.add_argument("--spec-draft-model", default=None,
+                    help="nextn head GGUF for --spec mtp (default: the head file of the "
+                         "target's architecture, an error if it is not there)")
     ap.add_argument("--show-reasoning", action="store_true",
                     help="show the model's reasoning (GPT-OSS analysis channel, Qwen think block)")
     ap.add_argument("--no-reasoning", action="store_true",
@@ -159,7 +165,7 @@ def _chat(argv: list[str]) -> int:
     # drafter and controller are built on EVERY rank, before the followers branch into
     # follow(): with a drafter only on rank 0 the two would take different loops inside
     # Session.generate and one would wait forever on a collective (3.4)
-    drafter, controller = make_spec(args.spec, args.spec_k, model, log)
+    drafter, controller = make_spec(args.spec, args.spec_k, model, log, args.spec_draft_model)
     if drafter is not None:
         log(f"[pynference] speculation: {args.spec}, k={controller.k()}")
     engine = Engine(model, tok, tp, drafter, controller)
@@ -302,7 +308,8 @@ def main(argv=None) -> int:
         return _chat(argv[1:])
     print("usage: python -m pynference.cli {chat,generate} ...", file=sys.stderr)
     print("  chat     -m MODEL [--system T] [--script FILE] [--ctx N] [-n M] [--temp T] "
-          "[--top-k K] [--top-p P] [--seed S] [--decode D] [--spec off|ngram] [--spec-k N] "
+          "[--top-k K] [--top-p P] [--seed S] [--decode D] [--spec off|ngram|mtp] "
+          "[--spec-k N] [--spec-draft-model FILE] "
           "[--show-reasoning] [--no-reasoning]", file=sys.stderr)
     print("  generate same options as python -m pynference.generate", file=sys.stderr)
     return 2

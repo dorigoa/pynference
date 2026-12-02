@@ -30,11 +30,13 @@ only).
 Unknown paths give 404, bad requests 400, both with an OpenAI-style JSON
 error body. If a streaming client disappears mid-generation the text is
 dropped but the generation runs to the end: the ranks must stay in lockstep.
-`--spec off|ngram` (default `off`) and `--spec-k N` (default 3) pick the
+`--spec off|ngram|mtp` (default `off`) and `--spec-k N` (default 3) pick the
 speculative path for every request (contract C14): the n-gram drafter proposes
-up to N tokens the context already repeated, `verify` checks them in one pass,
-and the answer text stays exactly the same; a model without `verify` warns at
-startup and generates token at a time.
+up to N tokens the context already repeated, `mtp` runs the nextn head the model
+ships beside itself (from `--spec-draft-model FILE`, default the head file of
+that architecture), `verify` checks every proposal in one pass, and the answer
+text stays exactly the same; a model without `verify` warns at startup and
+generates token at a time.
 """
 from __future__ import annotations
 
@@ -417,9 +419,13 @@ def _server_argv(argv) -> argparse.Namespace:
                     help="decode path (as in pynference.generate)")
     ap.add_argument("--spec", choices=list(SPEC_KINDS), default="off",
                     help="speculative decoding: ngram proposes what the context already "
-                         "repeated, and the model checks it one row per token (off = today)")
+                         "repeated, mtp runs the model's own nextn head, and the model "
+                         "checks every proposal one row per token (off = today)")
     ap.add_argument("--spec-k", type=int, default=3,
-                    help="tokens proposed per step with --spec ngram (default 3)")
+                    help="tokens proposed per step with --spec ngram/mtp (default 3)")
+    ap.add_argument("--spec-draft-model", default=None,
+                    help="nextn head GGUF for --spec mtp (default: the head file of the "
+                         "target's architecture, an error if it is not there)")
     return ap.parse_args(argv)
 
 
@@ -446,7 +452,7 @@ def main(argv=None) -> int:
     # drafter and controller are built on EVERY rank, before the followers branch into
     # follow(): with a drafter only on rank 0 the two would take different loops inside
     # Session.generate and one would wait forever on a collective (3.4)
-    drafter, controller = make_spec(args.spec, args.spec_k, model, log)
+    drafter, controller = make_spec(args.spec, args.spec_k, model, log, args.spec_draft_model)
     if drafter is not None:
         log(f"[pynference] speculation: {args.spec}, k={controller.k()}")
     engine = Engine(model, tok, tp, drafter, controller)

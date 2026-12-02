@@ -239,28 +239,52 @@ class SpecController:
                 "accepted": self.accepted, "accept_rate": rate}
 
 
-SPEC_KINDS = ("off", "ngram")
+def _mtp_drafter(target, draft_model):
+    """The nextn drafter of a model that has a proposal head (S33): the target's
+    architecture alone decides which head file fits it, so both ranks ask for the same one.
+
+    The head is loaded here, from the option's path (or the default of the model's own
+    module), because `make_spec` runs on every rank with the same arguments and the ranks
+    must end up with the same drafter (3.4). The head is a `Gemma4MTP`-like object reading
+    the target's cache; the target is already loaded — `make_spec` is called right after
+    `load_model`, which is what the head needs it for."""
+    arch = getattr(getattr(target, "g", None), "arch", None)
+    if arch != "gemma4":
+        raise ValueError(f"--spec mtp has no nextn head for a {arch!r} target yet "
+                         f"(gemma4 is the only one so far, plan S33)")
+    from .models.gemma4_mtp import load_head        # after the target, on every rank
+    return MTPDrafter(load_head(draft_model, target), target)
+
+
+SPEC_KINDS = ("off", "ngram", "mtp")
 # the drafters a `--spec` option can ask for: `off` is the token-at-a-time loop the
-# engine ran before speculation existed, `ngram` the drafter above (S32 step 2). A
-# model with its own proposal head will add its own kind when it grows one.
+# engine ran before speculation existed, `ngram` the drafter of S32 step 2, `mtp` the
+# nextn head a model ships beside itself (S33 step 4), which needs the target's
+# `--spec-draft-model` file (or its own default).
 
 
-def make_spec(kind: str, k: int, model, warn=lambda msg: None):
+def make_spec(kind: str, k: int, model, warn=lambda msg: None, draft_model=None):
     """The `(drafter, controller)` a `--spec` option asks for, or `(None, None)` to
     generate exactly the way the engine did before speculation (C14: the session picks
     the loop by looking at the drafter, so `off` needs no second switch).
 
-    Decided by the option and `model.spec_max` alone — no device, no clock, no random —
-    so every rank of a tensor-parallel run builds the same pair and walks the same path
-    through `Session.generate` (3.4). A model that cannot verify a block (`spec_max`
-    below 2, e.g. one that has no `verify` yet) is not an error: `warn` says so and
-    generation goes on token at a time.
+    Decided by the option, `model.spec_max` and `draft_model` alone — no device, no
+    clock, no random — so every rank of a tensor-parallel run builds the same pair and
+    walks the same path through `Session.generate` (3.4). A model that cannot verify a
+    block (`spec_max` below 2, e.g. one that has no `verify` yet) is not an error: `warn`
+    says so and generation goes on token at a time.
+
+    `draft_model` is the nextn GGUF of `--spec mtp`; the model's own module picks the
+    default, and a head that is not there or does not fit the target is an error rather
+    than a quiet `off`, because the user asked for it by name.
 
     `k` is capped at `spec_max - 1` because the loop verifies `[pending] + draft`, which
     is `spec_max` rows at most. A `k` below 1 proposes nothing, which is `off` with
     extra steps, so it warns and turns speculation off too."""
     if kind not in SPEC_KINDS:
         raise ValueError(f"--spec must be one of {SPEC_KINDS}, got {kind!r}")
+    if draft_model is not None and kind != "mtp":
+        warn(f"--spec-draft-model is a --spec mtp option: ignored with --spec {kind}")
     if kind == "off":
         return None, None
     spec_max = getattr(model, "spec_max", 0)
@@ -272,4 +296,6 @@ def make_spec(kind: str, k: int, model, warn=lambda msg: None):
     if k < 1:
         warn(f"--spec-k {int(k)} proposes nothing: continuing without speculation")
         return None, None
+    if kind == "mtp":
+        return _mtp_drafter(model, draft_model), SpecController(k)
     return NGramDrafter(), SpecController(k)
