@@ -30,6 +30,11 @@ only).
 Unknown paths give 404, bad requests 400, both with an OpenAI-style JSON
 error body. If a streaming client disappears mid-generation the text is
 dropped but the generation runs to the end: the ranks must stay in lockstep.
+`--spec off|ngram` (default `off`) and `--spec-k N` (default 3) pick the
+speculative path for every request (contract C14): the n-gram drafter proposes
+up to N tokens the context already repeated, `verify` checks them in one pass,
+and the answer text stays exactly the same; a model without `verify` warns at
+startup and generates token at a time.
 """
 from __future__ import annotations
 
@@ -49,6 +54,7 @@ from .engine import Engine
 from .gguf import GGUFFile
 from .models import load_model
 from .parallel import TP
+from .spec import SPEC_KINDS, make_spec
 from .tokenizer import Tokenizer, chat_prompt, load_tokenizer
 
 CREATED = int(time.time())
@@ -397,7 +403,7 @@ def run_server(server: PynferenceServer, engine: Engine, tp) -> None:
         tp.close()
 
 
-def main(argv=None) -> int:
+def _server_argv(argv) -> argparse.Namespace:
     ap = argparse.ArgumentParser(prog="python -m pynference.server",
                                  description="OpenAI-compatible chat server")
     ap.add_argument("-m", "--model", required=True, help="GGUF file (first shard if split)")
@@ -409,7 +415,16 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=1234, help="default seed")
     ap.add_argument("--decode", choices=["graph", "fused", "torch"], default="graph",
                     help="decode path (as in pynference.generate)")
-    args = ap.parse_args(argv)
+    ap.add_argument("--spec", choices=list(SPEC_KINDS), default="off",
+                    help="speculative decoding: ngram proposes what the context already "
+                         "repeated, and the model checks it one row per token (off = today)")
+    ap.add_argument("--spec-k", type=int, default=3,
+                    help="tokens proposed per step with --spec ngram (default 3)")
+    return ap.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = _server_argv(list(sys.argv[1:] if argv is None else argv))
 
     tp = TP()
     log = (lambda *a, **k: print(*a, **k, file=sys.stderr, flush=True)) if tp.is_main \
@@ -428,7 +443,13 @@ def main(argv=None) -> int:
     log(f"[pynference] loaded in {model.load_seconds:.1f}s + warm-up "
         f"{time.perf_counter() - t:.1f}s")
 
-    engine = Engine(model, tok, tp)
+    # drafter and controller are built on EVERY rank, before the followers branch into
+    # follow(): with a drafter only on rank 0 the two would take different loops inside
+    # Session.generate and one would wait forever on a collective (3.4)
+    drafter, controller = make_spec(args.spec, args.spec_k, model, log)
+    if drafter is not None:
+        log(f"[pynference] speculation: {args.spec}, k={controller.k()}")
+    engine = Engine(model, tok, tp, drafter, controller)
     if not tp.is_main:
         engine.follow()               # ranks > 0: replay rank 0's commands until "stop"
         tp.close()

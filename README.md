@@ -43,7 +43,12 @@ Rank 0 reads your lines; the others follow. Commands: `/reset` (new
 conversation), `/system TEXT`, `/exit`. `--script FILE` feeds one user turn per
 line (for tests), `-n` max answer tokens, `--temp 0` for greedy. After each
 answer a line reports the new prompt tokens (conversation history is reused,
-only the new tail is prefilled) and tok/s. `python -m pynference.cli generate`
+only the new tail is prefilled) and tok/s, plus — with `--spec ngram` — how many
+of the proposed tokens the model confirmed. `--spec off|ngram` (default `off`)
+and `--spec-k N` (default 3) turn on speculative decoding: the n-gram drafter
+proposes up to N tokens the conversation already repeated, `verify` checks them
+in one pass, and the answer stays exactly the same. A model without `verify`
+warns and generates token at a time. `python -m pynference.cli generate`
 takes the same options as `python -m pynference.generate`.
 
 ### OpenAI-compatible server
@@ -58,8 +63,10 @@ usual OpenAI fields (`messages`, `max_tokens` / `max_completion_tokens`,
 `temperature`, `top_p`, `top_k`, `min_p`, `seed`, `stop`, `stream`), including
 SSE streaming (`delta` chunks, `data: [DONE]`) and `usage`. One request at a
 time; the others queue. Defaults: `--ctx 8192`, `-n 512` max tokens (overridden
-per request), `--decode graph`. Stop with Ctrl-C / SIGTERM on rank 0 (waits for
-the running request, then all ranks exit with "server stopped cleanly").
+per request), `--decode graph`, `--spec off` (`--spec ngram --spec-k 3` verifies
+n-gram proposals for every request, same answers as `--spec off`, see Chat).
+Stop with Ctrl-C / SIGTERM on rank 0 (waits for the running request, then all
+ranks exit with "server stopped cleanly").
 
 From the Mac, keep the PC-local bind and tunnel the port:
 

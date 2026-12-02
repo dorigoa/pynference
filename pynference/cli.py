@@ -11,6 +11,10 @@ Chat (`chat` subcommand): rank 0 reads the user's lines (stdin, or `--script`
 FILE with one turn per line) and broadcasts commands over the engine control
 channel (C4); the other ranks just `follow()`. Slash commands: /reset,
 /system TEXT, /exit. After every answer one line of statistics.
+`--spec off|ngram` (default `off`) and `--spec-k N` (default 3) pick the
+speculative path (contract C14): the n-gram drafter proposes up to N tokens the
+context already repeated, `verify` checks them in one pass, and the text stays
+the same; a model without `verify` warns and generates token at a time.
 `--show-reasoning` prints the model's reasoning before the answer (GPT-OSS
 analysis channel, Qwen think block); `--no-reasoning` renders the prompt
 without thinking. Families without a splitter (Gemma 4) are unaffected.
@@ -40,6 +44,7 @@ from .engine import Engine
 from .gguf import GGUFFile
 from .models import load_model
 from .parallel import TP
+from .spec import SPEC_KINDS, make_spec
 from .tokenizer import StreamDecoder, Tokenizer, load_tokenizer
 
 
@@ -57,6 +62,11 @@ def _chat_argv(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--decode", choices=["graph", "fused", "torch"], default="graph",
                     help="decode path (as in pynference.generate)")
+    ap.add_argument("--spec", choices=list(SPEC_KINDS), default="off",
+                    help="speculative decoding: ngram proposes what the context already "
+                         "repeated, and the model checks it one row per token (off = today)")
+    ap.add_argument("--spec-k", type=int, default=3,
+                    help="tokens proposed per step with --spec ngram (default 3)")
     ap.add_argument("--show-reasoning", action="store_true",
                     help="show the model's reasoning (GPT-OSS analysis channel, Qwen think block)")
     ap.add_argument("--no-reasoning", action="store_true",
@@ -115,6 +125,20 @@ def continuation_ids(g, tok, tkwargs, user_turn: str, answer: str,
     return close_ids + tok.encode(block[len(head):], add_bos=False)
 
 
+def _spec_note(controller, before) -> str:
+    """The speculation part of a `[stats]` line: what this answer proposed and how much of
+    it the model confirmed (the counters `SpecController` keeps, C15). Empty on the
+    token-at-a-time path, so `--spec off` leaves the line exactly as it was."""
+    if controller is None or before is None:
+        return ""
+    st = controller.stats()
+    drafted = st["drafted"] - before["drafted"]
+    if not drafted:
+        return ""
+    accepted = st["accepted"] - before["accepted"]
+    return f", spec {accepted}/{drafted} confirmed ({100 * accepted / drafted:.0f}%)"
+
+
 def _chat(argv: list[str]) -> int:
     args = _chat_argv(argv)
     tp = TP()
@@ -132,7 +156,13 @@ def _chat(argv: list[str]) -> int:
     torch.xpu.synchronize(tp.device)
     log(f"[pynference] loaded in {model.load_seconds:.1f}s + warm-up {time.perf_counter() - t:.1f}s")
 
-    engine = Engine(model, tok, tp)
+    # drafter and controller are built on EVERY rank, before the followers branch into
+    # follow(): with a drafter only on rank 0 the two would take different loops inside
+    # Session.generate and one would wait forever on a collective (3.4)
+    drafter, controller = make_spec(args.spec, args.spec_k, model, log)
+    if drafter is not None:
+        log(f"[pynference] speculation: {args.spec}, k={controller.k()}")
+    engine = Engine(model, tok, tp, drafter, controller)
     if not tp.is_main:
         engine.follow()                   # ranks > 0: just replay rank 0's commands
         tp.close()
@@ -233,6 +263,7 @@ def _chat(argv: list[str]) -> int:
         # answer is content from its first token (else it was all hidden)
         sp[0] = ReasoningSplitter(probe.family, thinking=thinking) if probe is not None else None
         in_thinking[0] = False
+        spec_before = controller.stats() if controller is not None else None
         generated = engine.run({"op": "generate", "ids": ids, "max_tokens": args.n_predict,
                                 "sampling": sampling, "stop_ids": stop_ids}, on_token=on_token)
         dt = time.perf_counter() - t0
@@ -255,7 +286,8 @@ def _chat(argv: list[str]) -> int:
         ids = list(engine.session.tokens)
         text_prev, answer_prev = text, answer
         print(f"[stats] prompt new {new_prompt}/{prompt_len} tok, {len(generated)} tok in "
-              f"{dt:.2f}s = {len(generated) / max(dt, 1e-9):.1f} tok/s", flush=True)
+              f"{dt:.2f}s = {len(generated) / max(dt, 1e-9):.1f} tok/s"
+              + _spec_note(controller, spec_before), flush=True)
 
     engine.run({"op": "stop"})
     tp.close()
@@ -270,8 +302,8 @@ def main(argv=None) -> int:
         return _chat(argv[1:])
     print("usage: python -m pynference.cli {chat,generate} ...", file=sys.stderr)
     print("  chat     -m MODEL [--system T] [--script FILE] [--ctx N] [-n M] [--temp T] "
-          "[--top-k K] [--top-p P] [--seed S] [--decode D] [--show-reasoning] [--no-reasoning]",
-          file=sys.stderr)
+          "[--top-k K] [--top-p P] [--seed S] [--decode D] [--spec off|ngram] [--spec-k N] "
+          "[--show-reasoning] [--no-reasoning]", file=sys.stderr)
     print("  generate same options as python -m pynference.generate", file=sys.stderr)
     return 2
 

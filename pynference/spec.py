@@ -131,3 +131,39 @@ class SpecController:
         rate = self.accepted / self.drafted if self.drafted else 0.0
         return {"blocks": self.blocks, "drafted": self.drafted,
                 "accepted": self.accepted, "accept_rate": rate}
+
+
+SPEC_KINDS = ("off", "ngram")
+# the drafters a `--spec` option can ask for: `off` is the token-at-a-time loop the
+# engine ran before speculation existed, `ngram` the drafter above (S32 step 2). A
+# model with its own proposal head will add its own kind when it grows one.
+
+
+def make_spec(kind: str, k: int, model, warn=lambda msg: None):
+    """The `(drafter, controller)` a `--spec` option asks for, or `(None, None)` to
+    generate exactly the way the engine did before speculation (C14: the session picks
+    the loop by looking at the drafter, so `off` needs no second switch).
+
+    Decided by the option and `model.spec_max` alone — no device, no clock, no random —
+    so every rank of a tensor-parallel run builds the same pair and walks the same path
+    through `Session.generate` (3.4). A model that cannot verify a block (`spec_max`
+    below 2, e.g. one that has no `verify` yet) is not an error: `warn` says so and
+    generation goes on token at a time.
+
+    `k` is capped at `spec_max - 1` because the loop verifies `[pending] + draft`, which
+    is `spec_max` rows at most. A `k` below 1 proposes nothing, which is `off` with
+    extra steps, so it warns and turns speculation off too."""
+    if kind not in SPEC_KINDS:
+        raise ValueError(f"--spec must be one of {SPEC_KINDS}, got {kind!r}")
+    if kind == "off":
+        return None, None
+    spec_max = getattr(model, "spec_max", 0)
+    if spec_max < 2:
+        warn(f"--spec {kind} needs a model that verifies a block (spec_max >= 2), "
+             f"this one reports spec_max={spec_max}: continuing without speculation")
+        return None, None
+    k = min(int(k), spec_max - 1)
+    if k < 1:
+        warn(f"--spec-k {int(k)} proposes nothing: continuing without speculation")
+        return None, None
+    return NGramDrafter(), SpecController(k)
