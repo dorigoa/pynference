@@ -140,6 +140,11 @@ class _Layer:
 
 class Gemma4:
     spec_max = 8        # C11: verify accepts 2..spec_max tokens
+    verify_graph_ts = (2, 3)
+    # S32: the widths captured as XPUGraphs. T is a kernel constant, so one graph costs one
+    # capture: S29's gain curve peaks at T = 2 for all four models, T = 3 is within 1-3% of
+    # it on the two dense Q8_0 ones, and from T = 5 on every model is under parity -- so two
+    # graphs, and a wider block stays eager.
 
     def __init__(self, g: GGUFFile, tp: TP, max_ctx: int = 8192, kv_dtype=torch.float16):
         self.g, self.tp, self.cfg = g, tp, Gemma4Config.from_gguf(g)
@@ -394,6 +399,12 @@ class Gemma4:
         self._v32host = torch.zeros(1 + ncfg, dtype=torch.int32).pin_memory()
         self._v32 = torch.zeros(1 + ncfg, dtype=torch.int32, device=dev)   # pos0, n_len per layout
         self._vkey = [torch.zeros(n, dtype=torch.int32, device=dev) for n, _ in self._vlays]
+        # the slot index of every layout, static: `_fill_vtables` recomputes the tables from
+        # `pos0` on the device (never from the host), so a captured step rebuilds them at
+        # every replay (S32)
+        self._vkj = [torch.arange(n, dtype=torch.int32, device=dev) for n, _ in self._vlays]
+        self._vgraphs: dict = {}       # T -> XPUGraph, captured on the first verify of that T
+        self._vgraph_out: dict = {}    # T -> the static [T, n_vocab] the replay writes
         self._vsplt = [self._split_swa if w else self._split_full for _, w in self._vlays]
         self._vws: dict = {}
         self._vnew_k, self._vnew_v, self._vsav_k, self._vsav_v = [], [], [], []
@@ -460,11 +471,29 @@ class Gemma4:
         return out[0]
 
     # ---- verify: T rows in one pass, `forward` for a speculative block (C11) ----
+    def _fill_vtables(self) -> None:
+        """The `key_pos` tables and the `n_len` scalars of every layout, from the `pos0`
+        sitting in `_v32`: the arithmetic of `K.kv_key_pos`, but reading a device tensor and
+        writing in place, so the captured step rebuilds them at every replay (3.4: nothing
+        inside a graph may read the host). Same values, same int32, every rank."""
+        pos0 = self._v32[0:1]                         # int32 [1]: the position of row 0
+        for ci, (n_slots, window) in enumerate(self._vlays):
+            self._v32[1 + ci:2 + ci].copy_(pos0).clamp_(max=n_slots)   # only written rows
+            kp, j = self._vkey[ci], self._vkj[ci]
+            if window:      # ring: slot j holds the latest position == j (mod window)
+                kp.copy_(pos0).sub_(1).sub_(j).remainder_(window).mul_(-1).add_(pos0).sub_(1)
+                kp.masked_fill_(kp < 0, -1)           # slot never written yet
+            else:           # full cache: slot j is position j
+                kp.copy_(j).masked_fill_(j >= pos0, -1)
+
     def _verify_body(self) -> torch.Tensor:
         """One pass over the T rows in `self._vbuf`: the same fused kernels as
         `_decode_body`, with `attn_verify` reading the cache and the T new rows from a
-        side buffer (the cache is only written after attention, 3.7)."""
+        side buffer (the cache is only written after attention, 3.7). Everything it needs
+        from the step (ids, `pos0`, the tables it derives) is read from static device
+        tensors, so the whole pass is one graph (S32)."""
         c, tp, eps, T = self.cfg, self.tp, self.cfg.eps, self._vT
+        self._fill_vtables()
         pos = self._vbuf[0] + self._varange[:T]                    # row i sits at pos0 + i
         x = self.embed_tokens(self._vbuf[1:1 + T])
         h = K.rms_norm(x, self.layers[0].attn_norm, eps)
@@ -512,12 +541,33 @@ class Gemma4:
             out = torch.tanh(out / c.softcap) * c.softcap
         return out
 
+    def _pick_verify_graph(self, T: int, pos0: int) -> int | None:
+        """The width of the graph that runs a block of `T` rows (S32): the smallest captured
+        one that is wide enough, or None to run the body eager (`use_graph` off, a block
+        wider than every graph, or a graph whose extra rows would pass `max_ctx` -- a full
+        layer writes at the absolute slot, so those rows would land outside the cache).
+
+        Only host-side values decide (T, n_past, the class options), so both ranks of a
+        tensor-parallel run choose the same path and call the same collectives (3.4)."""
+        if not self.use_graph:
+            return None
+        cand = [t for t in self.verify_graph_ts
+                if T <= t <= self.spec_max and t <= self.cfg.window
+                and pos0 + t <= self.max_ctx]
+        return min(cand) if cand else None
+
     @torch.inference_mode()
     def verify(self, tokens: list[int]) -> torch.Tensor:
         """C11: append 2..spec_max tokens like `forward`, one kernel pass, and return the
         logits after each of them ([T, n_vocab] float32, equal on every rank; a static
         buffer once the step is captured). The rows the block overwrote are saved, so
-        `rollback` can put the context back."""
+        `rollback` can put the context back.
+
+        With `use_graph` the pass runs as one of the captured graphs (S32): a proposal
+        shorter than the graph's width is completed with the last token, and the padding
+        counts as rejected -- `C14` reads rows `0..T-1` only and rolls back to the last
+        token the model confirmed, so the extra rows never reach the text and `rollback`
+        gives the cache rows they wrote back."""
         T = len(tokens)
         if not 2 <= T <= self.spec_max:
             raise ValueError(f"verify needs 2..{self.spec_max} tokens, got {T}")
@@ -526,23 +576,30 @@ class Gemma4:
         if self.n_past + T > self.max_ctx:
             raise ValueError(f"context full ({self.n_past} + {T} > {self.max_ctx})")
         pos0 = self.n_past
+        tg = self._pick_verify_graph(T, pos0)
+        rows = list(tokens) if tg is None or tg == T else \
+            list(tokens) + [tokens[-1]] * (tg - T)      # padding: any token, always rejected
+        n_rows = len(rows)
         h = self._vhost
         h[0] = pos0
-        for i, t in enumerate(tokens):
+        for i, t in enumerate(rows):
             h[1 + i] = t
         self._vbuf.copy_(h)
-        h32 = self._v32host
-        h32[0] = pos0
-        for ci, (n, window) in enumerate(self._vlays):
-            h32[1 + ci] = min(pos0, n)      # only the slots that hold a position
-            self._vkey[ci].copy_(K.kv_key_pos(pos0, n, window, self.tp.device))
-        self._v32.copy_(h32)
-        self._vT = T
-        # always eager for now: T is a kernel constant, so a graph would need one capture
-        # per T (and static buffers for the tables) -- S32 adds that
-        out = self._verify_body()
-        self.n_past += T
-        self._vmark = (pos0, T)
+        self._v32host[0] = pos0                  # the tables themselves are device-side now
+        self._v32.copy_(self._v32host)
+        self._vT = n_rows
+        if tg is None:
+            out = self._verify_body()
+        else:
+            if tg not in self._vgraphs:
+                self._capture_verify(tg)         # lazy: the first step of this width pays
+            self._vgraphs[tg].replay()
+            out = self._vgraph_out[tg]
+        if n_rows > T:                           # the padding is not part of the block
+            out = out[:T]
+            self.last_hidden = self.last_hidden[:T]      # C11: the rows of the verify only
+        self.n_past += n_rows
+        self._vmark = (pos0, n_rows)
         # no hidden_hook here (C11): after a rollback only the kept rows are real, and the
         # drafter resyncs itself with accept()
         return out
@@ -574,6 +631,59 @@ class Gemma4:
                     kc[:, a:b] = self._vsav_k[il][:, s:s + b - a]
                     vc[:, a:b] = self._vsav_v[il][:, s:s + b - a]
         self.n_past = n
+
+    # ---- captured verify (S32): one graph per width in `verify_graph_ts` ----
+    def _verify_slots(self, pos0: int, T: int):
+        """The cache rows a `verify` of `T` rows starting at `pos0` writes, per layout: the
+        ring slots of a sliding layer, the absolute positions of a full one -- the same
+        `spec_slots` the body uses, so a capture can put back what its warm-up touched."""
+        pos = torch.arange(pos0, pos0 + T, dtype=torch.long, device=self.tp.device)
+        return [spec_slots(pos, w) if w else pos for _, w in self._vlays]
+
+    def _verify_save(self, T: int):
+        """A copy of the cache rows a `verify` of `T` rows at the current `n_past` would
+        overwrite, with the slots they came from (3.6: a warm-up runs real steps, so the
+        state it moves has to be saved before it and given back after)."""
+        slots = self._verify_slots(self.n_past, T)
+        rows = [(il, self.cache[il][0][:, slots[self._vlay[il]]].clone(),
+                 self.cache[il][1][:, slots[self._vlay[il]]].clone())
+                for il in range(len(self.layers))]
+        return slots, rows
+
+    def _verify_restore(self, state) -> None:
+        slots, rows = state
+        for il, sk, sv in rows:
+            kc, vc = self.cache[il]
+            kc[:, slots[self._vlay[il]]] = sk
+            vc[:, slots[self._vlay[il]]] = sv
+
+    def _capture_verify(self, T: int) -> None:
+        """Capture the `verify` step of `T` rows (S32), the way `_capture` does the decode
+        one: warm-up on a side stream first (Triton compile/autotune for this `T`, the
+        allocator pools, the `attn_verify` workspaces of `(T, nsp, D)`, which the graph then
+        keeps using as static buffers), then the capture itself.
+
+        The warm-up runs two real steps, so the cache rows they write are saved and given
+        back afterwards: the step that triggered the capture must see the state it left.
+        `n_past` and `_vmark` are not moved by the body, and the tables and the ring save are
+        rewritten by the replay, so nothing else needs restoring."""
+        dev, T0 = self.tp.device, self._vT
+        state = self._verify_save(T)
+        s = torch.xpu.Stream(dev)
+        s.wait_stream(torch.xpu.current_stream(dev))
+        self._vT = T
+        with torch.xpu.stream(s):
+            for _ in range(2):
+                self._verify_body()
+        torch.xpu.current_stream(dev).wait_stream(s)
+        torch.xpu.synchronize(dev)
+        g = torch.xpu.XPUGraph()
+        with torch.xpu.graph(g):
+            out = self._verify_body()
+        self._verify_restore(state)
+        self._vT = T0
+        self._vgraphs[T] = g
+        self._vgraph_out[T] = out
 
     def _capture(self):
         dev = self.tp.device
