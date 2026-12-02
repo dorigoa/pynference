@@ -26,10 +26,17 @@ ever got the first n tokens" (C11/C12) is tested with, in this file:
   wrote and `decode` rewrote gate as a gross-error limit **on the slot's own scale**
   (relative, and in fp16 steps of that magnitude): the two paths keep walking after they
   part, so their distance grows with the context built on it, while a row restored from the
-  wrong slot is O(1) relative and more than 100 ulp (see `GROWN_REL_LIM`).
+  wrong slot is O(1) relative and more than 100 ulp (see `GROWN_REL_LIM`). That group is a
+  **world** gate (`cache_world`): the cache is split by head, so a reading taken on one rank
+  says nothing about the other rank's slots, and `CACHE-ROWS` prints both.
 
-Both ranks take every decision from one seeded `random.Random` and from the
-`all_gather`ed logits, so they can never disagree about a collective (3.4).
+Every decision but the cache one is taken from the seeded `random.Random` and from the
+`all_gather`ed logits, so the ranks cannot disagree about it (3.4). The cache numbers are
+gathered for exactly that reason: job S31-12 is the case where they did disagree -- rank 0
+printed `CACHE ... OK` and `ALL OK` at all seven lengths while rank 1 raised `C12
+violations` and exited 1, and the log held no number of rank 1's own to read (`say` speaks
+only on the main rank). Nothing about `verify` was thereby known either way: the second
+shard had never been measured in twelve jobs.
 
 GEMMA_VERIFY_LEVEL=short trims the battery to one length and 3 rounds, and drops the
 timings: that is what the whole `pytest tests/gpu` suite runs, the job itself runs
@@ -266,6 +273,42 @@ def cache_probe(model, snap, n_past, L0):
     return stats
 
 
+CACHE_KEYS = tuple(f"{g}_{t}" for g in ("clean", "grown") for t in ("abs", "rel", "ulp")) \
+    + ("clean_nz", "grown_nz")
+
+
+def cache_world(probe, tp):
+    """This rank's `cache_probe` reading, put next to the other ranks'.
+
+    The KV heads are split across the group, so the slots `cache_probe` just measured are
+    **this rank's shard**: rank 0 seeing `clean=0.0e+00/0` says nothing about rank 1's, and
+    a `rollback` row lost on the far shard would gate green here while the far rank raised
+    `C12 violations` (S31-12: rank 0 printed `ALL OK`, `torchrun` reported `Root Cause: rank
+    1, exitcode 1`, and the log had no number of that rank to read).
+
+    So the gate is a world gate: the maxima over the ranks -- one bad slot anywhere is a
+    violation -- and the sums for the counts. It travels on `tp.all_gather`, the one
+    collective this path already uses and production always has; the message is 8 float32,
+    far inside the `1 << 20` buffers that exist after `prewarm_verify_buffers`, so no `_buf`
+    grows here. Returns `(aggregate, rows)`, `rows` one `CACHE_KEYS` row per rank, so a red
+    line can name the shard it came from. With one rank this is the local reading."""
+    own = torch.tensor([probe[k] for k in CACHE_KEYS], dtype=torch.float32)
+    rows = own.view(1, -1) if getattr(tp, "world", 1) <= 1 else \
+        tp.all_gather(own).view(-1, len(CACHE_KEYS))
+    agg = {}
+    for i, k in enumerate(CACHE_KEYS):
+        col = rows[:, i]
+        agg[k] = float(col.sum()) if k.endswith("_nz") else float(col.max())
+    return agg, rows
+
+
+def cache_text(a):
+    """One cache reading as the log prints it."""
+    return (f"clean={a['clean_abs']:.1e}/{int(a['clean_nz'])} "
+            f"grown={a['grown_abs']:.1e}/{int(a['grown_nz'])} "
+            f"(rel {a['grown_rel']:.1e}, {a['grown_ulp']:.0f} ulp)")
+
+
 def same_state(model, ids, pool, rng, say):
     """`verify` against `decode` on one and the same starting state, for T in `T_SAME`,
     both from a fresh prefill of `ids`. Row i of the block is the model after `ids` + the
@@ -396,9 +439,12 @@ def battery(model, ids, rounds, do_chaos, say):
         near += 1 if (same and gap < GAPLIM) else 0
     tok_ok, ties = token_gate(gate)
     drift = max(curve) if curve else 0.0
-    cmax, cnz = probe["clean_abs"], probe["clean_nz"]
-    gmax, gz = probe["grown_abs"], probe["grown_nz"]
-    gulp, grel = probe["grown_ulp"], probe["grown_rel"]
+    # the cache gate is over **every** rank's shard (`cache_world`): heads are split, and
+    # S31-12's rank 1 failed a gate that rank 0 had printed OK for, invisibly.
+    cache, crow = cache_world(probe, model.tp)
+    cmax, cnz = cache["clean_abs"], cache["clean_nz"]
+    gmax, gz = cache["grown_abs"], cache["grown_nz"]
+    gulp, grel = cache["grown_ulp"], cache["grown_rel"]
     cache_ok = cmax <= CACHE_LIM and grel <= GROWN_REL_LIM and gulp <= GROWN_ULP_LIM
     say(f"RES len={len(ids):<5d} rounds={rounds} verified={verified:<4d} kept={accepted:<4d} "
         f"ctx={len(kept):<5d} steps_cmp={n + 1} steps_out={bad} near_ties={near} "
@@ -411,8 +457,11 @@ def battery(model, ids, rounds, do_chaos, say):
               else f", {','.join(map(str, parted))} at a non-tie"))
     say(f"TEXT len={len(ids):<5d} diverges={'-' if j > CHECK else j} {how}"
         f"{' FAIL' if parted else ''}", flush=True)
-    say(f"CACHE len={len(ids):<5d} clean={cmax:.1e}/{cnz} grown={gmax:.1e}/{gz} "
-        f"(rel {grel:.1e}, {gulp:.0f} ulp) {'OK' if cache_ok else 'FAIL'}", flush=True)
+    say(f"CACHE len={len(ids):<5d} {cache_text(cache)} "
+        f"(max over {crow.shape[0]} cache shards) {'OK' if cache_ok else 'FAIL'}", flush=True)
+    say("CACHE-ROWS len=%-5d %s" % (len(ids), " | ".join(
+        f"r{r} {cache_text(dict(zip(CACHE_KEYS, (float(v) for v in row))))}"
+        for r, row in enumerate(crow))), flush=True)
 
     if do_chaos:
         replay(model, ids, kept[L0:])
@@ -594,6 +643,10 @@ def main():
         timings(model, prompt_ids(tok, 1024), tp, say)
     faulthandler.cancel_dump_traceback_later()       # nothing pending while it reports
     if not ok:
+        # every rank, not `say`: an invisible non-main rank is exactly what made S31-12's
+        # `battery exit 1` unreadable (rank 0 said `ALL OK`, rank 1 said nothing at all)
+        print(f"[gemma4] rank {tp.rank} reports C12 violations "
+              f"(see the RES/CACHE lines, aggregated over the shards)", flush=True)
         raise SystemExit("C12 violations: see the RES lines above")
     say("ALL OK", flush=True)
     tp.close()

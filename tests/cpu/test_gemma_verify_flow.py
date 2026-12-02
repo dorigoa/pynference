@@ -282,6 +282,85 @@ def test_a_tripped_cache_gate_never_hides_the_clause_one_verdict(monkeypatch):
     assert any(l.startswith("CACHE ") and l.endswith("FAIL") for l in lines), lines
 
 
+class _TP2:
+    """A two-rank `TP` for the CPU. `pynference.parallel.all_gather` concatenates the ranks
+    on the last dimension, so the far shard is just the second row of the message. The KV
+    heads are split across the ranks, which is what makes this class worth having: the slots
+    `cache_probe` measures are one rank's shard, and no CPU test could speak for the other
+    one until S31-12 came back with `ALL OK` from rank 0 and exit 1 from rank 1."""
+    device, world, rank = "cpu", 2, 0
+
+    def __init__(self, far):
+        self.far = torch.tensor(far, dtype=torch.float32)
+
+    def all_gather(self, t):
+        return torch.cat([t.view(1, -1), self.far.view(1, -1)], dim=0).reshape(-1)
+
+
+def _probe(**over):
+    """A `cache_probe` reading with nothing in it but the values a test names."""
+    p = {f"{g}_{t}": 0.0 for g in ("clean", "grown") for t in ("abs", "rel", "ulp")}
+    p.update({f"{g}_nz": 0.0 for g in ("clean", "grown")})
+    p.update(over)
+    return p
+
+
+def _row_of(p):
+    return [p[k] for k in w.CACHE_KEYS]
+
+
+def test_the_cache_gate_is_the_worst_reading_over_every_shard():
+    """One bad slot on any shard is a C12 violation, so the gate takes the maxima of the
+    abs/rel/ulp columns and the sums of the counts -- and the rows come back with it, because
+    a red line that cannot say *which* shard it came from is the S31-12 situation again.
+    With one rank (the `tp` of `FakeGemma`, which has no `world`) this is the local reading,
+    which is what every earlier CPU test of `battery` was written against."""
+    mine = _probe(grown_abs=1e-3, grown_rel=1e-3, grown_ulp=2.0, grown_nz=3)
+    far = _probe(clean_abs=0.5, clean_rel=0.5, clean_ulp=120.0, clean_nz=1,
+                 grown_abs=4e-2, grown_rel=9e-3, grown_ulp=40.0, grown_nz=5)
+    agg, rows = w.cache_world(mine, _TP2(_row_of(far)))
+    assert rows.shape == (2, len(w.CACHE_KEYS)), rows.shape
+    assert agg["clean_abs"] == pytest.approx(0.5) and agg["clean_nz"] == 1   # not mine's 0
+    assert agg["grown_abs"] == pytest.approx(4e-2) and agg["grown_ulp"] == 40.0
+    assert agg["grown_rel"] == pytest.approx(9e-3)
+    assert agg["grown_nz"] == 3 + 5                                # counts add, errors do not
+    agg1, rows1 = w.cache_world(mine, FakeGemma.tp)
+    assert rows1.shape == (1, len(w.CACHE_KEYS)) and agg1["grown_abs"] == pytest.approx(1e-3)
+
+
+def test_a_violation_on_the_far_shard_fails_the_battery_and_the_log_names_the_shard():
+    """The failure this guards: rank 0's shard was clean at all seven lengths, and whatever
+    rank 1's shard did was only visible as an exit code nobody could read. Aggregated, the
+    far shard's `clean=0.5` turns the `CACHE` and `RES` lines red -- while `SAME` still
+    prints, since clause 1 is another rank's verdict to lose (`test_a_tripped_cache_gate_...`)
+    -- and `CACHE-ROWS` puts both shards on paper, so the reading says which one."""
+    m = FakeGemma()
+    bad = _probe(clean_abs=0.5, clean_rel=0.1, clean_ulp=120.0, clean_nz=1)
+    m.tp = _TP2(_row_of(bad))
+    say, lines = _say()
+    assert w.battery(m, _ids(12), 3, False, say) is False, "\n".join(lines)
+    cache = next(l for l in lines if l.startswith("CACHE "))
+    assert cache.endswith("FAIL") and "clean=5.0e-01/1" in cache, cache
+    assert "max over 2 cache shards" in cache, cache
+    rows = next(l for l in lines if l.startswith("CACHE-ROWS "))
+    assert "r0 clean=0.0e+00/0" in rows and "r1 clean=5.0e-01/1" in rows, rows
+    assert next(l for l in lines if l.startswith("RES ")).endswith("FAIL")
+    assert any(l.startswith("SAME ") and l.endswith("OK") for l in lines), lines
+
+
+def test_a_red_battery_is_reported_by_every_rank_and_not_only_the_main_one():
+    """`say` is a no-op on a non-main rank, so a `say`-only explanation of the `SystemExit`
+    leaves `torchrun` with `exitcode 1` and `error_file: <N/A>` for the rank that failed --
+    which is all S31-12's log had to say about rank 1. The line before the raise goes to
+    `print`, which every rank writes into the same log."""
+    node = next(n for n in ast.walk(_fn("main")) if isinstance(n, ast.If)
+                and any(isinstance(x, ast.Raise) for x in ast.walk(n)))
+    calls = {getattr(c.func, "attr", None) or getattr(c.func, "id", None)
+             for c in ast.walk(node) if isinstance(c, ast.Call)}
+    assert "print" in calls and "say" not in calls, \
+        f"the failing rank must print itself, not through `say`: {sorted(calls)}"
+
+
 def test_same_state_compares_the_rows_of_a_verify_with_the_same_decodes():
     m = FakeGemma()
     say, lines = _say()
@@ -479,6 +558,21 @@ def test_the_newest_battery_job_counts_the_clause_one_verdict():
     src = jobs[-1].read_text(encoding="utf-8")
     assert "'^SAME '" in src and "of 7 lengths" in src, "the job must count SAME per length"
     assert "'^ALL OK'" in src, "the job must say whether every gate held"
+
+
+def test_the_newest_battery_job_fails_on_a_verdict_and_prints_both_shards():
+    """S31-12 was a **red** window that wrote `job_rc=0`: its only failure condition was
+    "a length with no `RES` line", so an attempt whose gates failed -- rank 1 exiting 1 while
+    rank 0 printed `ALL OK` -- passed for a complete green run. The newest script also fails
+    on a `FAIL` on any line the gates print and on no `ALL OK` at all, and it puts the
+    per-shard cache rows in the log, which no job of this section has ever printed."""
+    jobs = sorted((ROOT / "docs" / "plans" / "pynference" / "jobs").glob("S31-*.sh"),
+                  key=lambda p: int(p.stem.split("-")[1]))
+    src = jobs[-1].read_text(encoding="utf-8")
+    assert "'^CACHE-ROWS '" in src, "the job must count the per-shard cache rows"
+    assert "| grep -ac FAIL" in src, "a FAIL on a verdict line must reach the job's exit code"
+    assert src.count("fail=1") >= 2, "missing lengths and a failed gate are two conditions"
+    assert "reports C12 violations" in src, "the job must name the rank that failed"
 
 
 def test_the_battery_announces_the_length_it_is_starting():
