@@ -239,8 +239,47 @@ def test_the_probe_measures_the_rounding_of_a_verify_written_slot():
     assert probe["grown_abs"] == pytest.approx(2 * ulp, rel=1e-3) and probe["grown_nz"] == 1
     assert probe["grown_ulp"] == pytest.approx(2.0, rel=1e-3)     # exactly two fp16 steps
     assert probe["grown_rel"] < 1e-2                              # small next to the values
-    assert probe["grown_abs"] < w.GROWNLIM                        # what `battery` gates on
+    assert probe["grown_rel"] <= w.GROWN_REL_LIM                  # what `battery` gates on
+    assert probe["grown_ulp"] <= w.GROWN_ULP_LIM
     assert probe["clean_abs"] == 0.0
+
+
+def test_the_grown_gate_is_on_the_slot_scale_not_absolute():
+    """The absolute limit S31-5..S31-10 gated `grown` on (5e-2) failed len 500/1020/1023 of
+    job S31-11 on slots of magnitude ~16 sitting at 1.1e-2 relative and 23 fp16 steps: two
+    paths that keep walking after they part, not a wrong row. An fp16 step of ~16 is four
+    steps of ~4, so no absolute number separates that from a row out of place, which is
+    O(1) relative and hundreds of steps. Both ends are seeded here at the magnitude the real
+    K rows have, because this is the one decision in the job that turns it red or green."""
+    m, snap, L0 = _state_the_probe_compares()
+    slot, big = L0 + 1, 16.25                     # 16.25 and 16.625 are fp16-exact
+    m.cache[FULL][0][:, slot] = big               # the rounds and the replay agree on it
+    snap = [(k.clone(), v.clone()) for k, v in m.cache]
+    assert w.cache_probe(m, snap, m.n_past, L0)["grown_abs"] == 0.0
+    step = w.fp16_ulp(big)
+    snap[FULL][0][:, slot] += 24 * step           # what 20 rounds of roundings cost
+    probe = w.cache_probe(m, snap, m.n_past, L0)
+    assert probe["grown_abs"] == pytest.approx(24 * step)
+    assert probe["grown_abs"] > 5e-2                              # the old gate: gross error
+    assert probe["grown_ulp"] == pytest.approx(24.0, rel=1e-3)    # the real cost, in steps
+    assert probe["grown_ulp"] <= w.GROWN_ULP_LIM
+    assert 1e-2 < probe["grown_rel"] < 3e-2                       # S31-11: 8.8e-4..1.1e-2
+    assert probe["grown_rel"] <= w.GROWN_REL_LIM
+    snap[FULL][0][:, slot] = FakeGemma._row(3, slot, FULL)        # a row out of place
+    probe = w.cache_probe(m, snap, m.n_past, L0)
+    assert probe["grown_ulp"] > w.GROWN_ULP_LIM and probe["grown_rel"] > 0.5
+
+
+def test_a_tripped_cache_gate_never_hides_the_clause_one_verdict(monkeypatch):
+    """`SAME` is the C12 clause-1 verdict, so no other gate may skip it: job S31-11 wrote
+    the return of `battery` as an `and` chain and printed no `SAME` line for len 500/1020/
+    1023 -- the two lengths that cross the 1024-slot ring among them."""
+    monkeypatch.setattr(w, "GROWN_REL_LIM", -1.0)                 # no grown group can pass
+    m = FakeGemma()
+    say, lines = _say()
+    assert w.battery(m, _ids(12), 3, False, say) is False
+    assert any(l.startswith("SAME ") and l.endswith("OK") for l in lines), lines
+    assert any(l.startswith("CACHE ") and l.endswith("FAIL") for l in lines), lines
 
 
 def test_same_state_compares_the_rows_of_a_verify_with_the_same_decodes():
@@ -427,6 +466,19 @@ def test_the_newest_battery_job_uses_the_budget_helper():
     if "rerun" in src:
         assert "_gemma_verify_budget.sh" in src, "the job must source the budget helper"
         assert "rerun_seconds" in src and "fits " in src, "the job must use both functions"
+
+
+def test_the_newest_battery_job_counts_the_clause_one_verdict():
+    """S31-11 reported "7 of 7 lengths reported" and still left clause 1 unanswered at three
+    of them, and nothing in the job's own summary said so: it counted `RES` lines, the one
+    line that always prints. A window that reads as a complete run must show the verdict it
+    actually measured, so the newest script prints the `SAME` count next to the `RES` one and
+    looks for the `ALL OK` line the worker only prints when every gate held."""
+    jobs = sorted((ROOT / "docs" / "plans" / "pynference" / "jobs").glob("S31-*.sh"),
+                  key=lambda p: int(p.stem.split("-")[1]))
+    src = jobs[-1].read_text(encoding="utf-8")
+    assert "'^SAME '" in src and "of 7 lengths" in src, "the job must count SAME per length"
+    assert "'^ALL OK'" in src, "the job must say whether every gate held"
 
 
 def test_the_battery_announces_the_length_it_is_starting():

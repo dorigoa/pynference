@@ -23,8 +23,10 @@ ever got the first n tokens" (C11/C12) is tested with, in this file:
 * `CACHE` -- the cache itself, slot by slot (`replay` vs the rounds): the slots holding a
   position < the prompt length were never touched by a `verify`, so they must be
   **bit-identical** (this is what catches a lost `rollback` row); the slots a `verify`
-  wrote and `decode` rewrote are printed with their distance in fp16 ulp, and only gate
-  as a gross-error limit (a row restored from the wrong slot is ~1e-1, not ~1e-3).
+  wrote and `decode` rewrote gate as a gross-error limit **on the slot's own scale**
+  (relative, and in fp16 steps of that magnitude): the two paths keep walking after they
+  part, so their distance grows with the context built on it, while a row restored from the
+  wrong slot is O(1) relative and more than 100 ulp (see `GROWN_REL_LIM`).
 
 Both ranks take every decision from one seeded `random.Random` and from the
 `all_gather`ed logits, so they can never disagree about a collective (3.4).
@@ -101,10 +103,20 @@ PHASE_WATCHDOG = 240 if LEVEL == "short" else 420
 CHECK = 32                       # steps compared after every rollback (C12: 32 passi)
 DLIM, GAPLIM = 2e-2, 5e-2        # C12 limits
 CACHE_LIM = 0.0                  # slots no `verify` ever wrote: bit-identical, nothing more
-GROWNLIM = 5e-2                  # gross-error limit on the slots a `verify` did write: two
-                                 # kernels rounding the same row differ in the last fp16 bit
-                                 # (7.8e-3 measured, job S31-4), a row restored from the
-                                 # wrong slot differs by 1e-1 or more
+# The slots a `verify` did write are two kernels rounding the same row (`attn_verify` +
+# `gemm` against `attn_decode` + `gemv`), and the two paths then **keep walking**: each kept
+# row is a few ulp off the replay's, so the distance of these slots grows with the context
+# built on top of them. Only a reading that cancels the magnitude of the slot separates that
+# from a bug, so the gate is relative and in fp16 steps of that same magnitude. Job S31-11
+# (`full`, 20 rounds): grown rel 8.8e-4..1.1e-2 and 1..23 ulp over ctx 67..1578 with the
+# `clean` group bit-identical at all seven lengths, and `CHAOS` in the same run turns **one**
+# ulp of one K element into |d| 1.1 on the logits over 32 steps. An absolute limit here
+# measures that amplification, not `verify` -- 5e-2 did exactly what S31-4 had already
+# written about `drift`, failing len 500/1020/1023 on slots of magnitude ~16.
+GROWN_REL_LIM = 5e-2             # a row restored from the wrong slot is O(1) relative
+GROWN_ULP_LIM = 64.0             # ... and > 100 fp16 steps of its own magnitude (seeded on
+                                 # the CPU: `test_the_probe_finds_a_row_restored_from_the_`
+                                 # `wrong_slot`); 23 was the worst legitimate value
 T_SAME = (2, 4, 8)               # the block sizes of the `SAME` check
 SEED = 20251201
 
@@ -387,7 +399,7 @@ def battery(model, ids, rounds, do_chaos, say):
     cmax, cnz = probe["clean_abs"], probe["clean_nz"]
     gmax, gz = probe["grown_abs"], probe["grown_nz"]
     gulp, grel = probe["grown_ulp"], probe["grown_rel"]
-    cache_ok = cmax <= CACHE_LIM and gmax <= GROWNLIM
+    cache_ok = cmax <= CACHE_LIM and grel <= GROWN_REL_LIM and gulp <= GROWN_ULP_LIM
     say(f"RES len={len(ids):<5d} rounds={rounds} verified={verified:<4d} kept={accepted:<4d} "
         f"ctx={len(kept):<5d} steps_cmp={n + 1} steps_out={bad} near_ties={near} "
         f"drift={drift:.2e} {'OK' if (cache_ok and tok_ok) else 'FAIL'}", flush=True)
@@ -418,7 +430,12 @@ def battery(model, ids, rounds, do_chaos, say):
     say(f"PRE len={len(ids):<5d} dmax={row_delta(lA, lC):.2e} "
         f"(bulk-prefill reference, not a gate)", flush=True)
 
-    return cache_ok and tok_ok and same_state(model, ids, pool, rng, say)
+    # `same_state` is **not** behind an `and`: job S31-11 wrote `cache_ok and tok_ok and
+    # same_state(...)` and so skipped the clause-1 verdict at exactly the three lengths
+    # (500, 1020, 1023) where another gate tripped -- including the two that cross the
+    # 1024-slot ring, the ones this section exists to measure. Every length prints `SAME`.
+    same_ok = same_state(model, ids, pool, rng, say)
+    return cache_ok and tok_ok and same_ok
 
 
 def arm(seconds):
