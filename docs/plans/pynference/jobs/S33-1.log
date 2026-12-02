@@ -1,0 +1,152 @@
+== start 18:37:05
+== prompts exit 0 (18:37:05): code-write:495 code-edit:1822 summarize:2530 chat-it:323 chat-en:334 json-extract:584 
+== llama-server --version exit 0: version: 1.1.0-dev (build 12774, commit 171527522) built with IntelLLVM 2026.2.0 for Linux x86_64 
+== llama-server --help exit 0 (18:37:05)
+--rope-scaling {none,linear,yarn}       RoPE frequency scaling method, defaults to linear unless specified by
+                                        - none: no special loading mode
+--override-kv KEY=TYPE:VALUE,...        advanced option to override model metadata by key. to specify multiple
+-hff,  --hf-file FILE                   Hugging Face model file. If specified, it will override the quant in
+--spec-draft-type-k, -ctkd, --cache-type-k-draft TYPE
+                                        KV cache data type for K for the draft model
+                                        (env: LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_K)
+--spec-draft-type-v, -ctvd, --cache-type-v-draft TYPE
+                                        KV cache data type for V for the draft model
+                                        (env: LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_V)
+----- speculative params -----
+--spec-draft-hf, -hfd, -hfrd, --hf-repo-draft <user>/<model>[:quant]
+                                        Same as --hf-repo, but for the draft model (default: unused)
+                                        (env: LLAMA_ARG_SPEC_DRAFT_HF_REPO)
+--spec-draft-threads, -td, --threads-draft N
+--spec-draft-threads-batch, -tbd, --threads-batch-draft N
+                                        same as --threads-draft)
+--spec-draft-cpu-mask, -Cd, --cpu-mask-draft M
+                                        Draft model CPU affinity mask. Complements cpu-range-draft (default:
+--spec-draft-cpu-range, -Crd, --cpu-range-draft lo-hi
+                                        Ranges of CPUs for affinity. Complements --cpu-mask-draft
+--spec-draft-cpu-strict, --cpu-strict-draft <0|1>
+                                        Use strict CPU placement for draft model (default: same as
+--spec-draft-prio, --prio-draft N       set draft process/thread priority : 0-normal, 1-medium, 2-high,
+--spec-draft-poll, --poll-draft <0|1>   Use polling to wait for draft model work (default: same as --poll)
+--spec-draft-cpu-mask-batch, -Cbd, --cpu-mask-batch-draft M
+                                        Draft model CPU affinity mask. Complements cpu-range-draft (default:
+--spec-draft-cpu-strict-batch, --cpu-strict-batch-draft <0|1>
+                                        Use strict CPU placement for draft model (default: --cpu-strict-draft)
+--spec-draft-prio-batch, --prio-batch-draft N
+-- spec_bench mtp k=3 start 18:37:05
+== spec_bench mtp exit 0 (18:42:07)
+{"accept_rate": 0.8558, "accepted": 368, "accepted_per_step": 2.556, "drafted": 430, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 129, "name": "code-write", "speedup": 1.6552, "steps": 144, "tok_s_off": 28.31, "tok_s_on": 46.86}
+{"accept_rate": 0.89, "accepted": 372, "accepted_per_step": 2.657, "drafted": 418, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 464, "name": "code-edit", "speedup": 1.6899, "steps": 140, "tok_s_off": 27.19, "tok_s_on": 45.95}
+[control] summarize: off graph vs off fused: identical
+[control] summarize: off graph vs off torch: identical
+{"accept_rate": 0.8942, "accepted": 372, "accepted_per_step": 2.657, "drafted": 416, "first_diff": 20, "gap": 0.002009, "identical": false, "n_gen": 256, "n_prompt": 513, "name": "summarize", "speedup": 1.6647, "steps": 140, "tok_s_off": 26.79, "tok_s_on": 44.59, "trace": {"blocks_to_diff": 9, "drift_at_diff": 0.0282, "drift_before": {"max": 0.0568, "median": 0.0005, "n": 20}, "drift_curve": [[0, 0.0], [1, 0.0003], [2, 0.0003], [3, 0.0016], [4, 0.0], [5, 0.0002], [6, 0.0], [7, 0.0001], [8, 0.0003], [9, 0.0039], [10, 0.0002], [11, 0.0021], [12, 0.0006], [13, 0.0026], [14, 0.0005], [15, 0.0014], [16, 0.0138], [17, 0.0018], [18, 0.0568], [19, 0.0251]], "off_row": [1852, 0.002009, 6.5152, 6.5057], "on_row": {"gap": 0.007913, "logit": 6.5245, "off_logit": 6.487, "second": 6.487, "top1": 7243, "via": "verify"}, "replay_ok": true}}
+{"accept_rate": 0.4872, "accepted": 304, "accepted_per_step": 1.462, "drafted": 624, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 78, "name": "chat-it", "speedup": 1.1628, "steps": 208, "tok_s_off": 28.61, "tok_s_on": 33.27}
+{"accept_rate": 0.5906, "accepted": 326, "accepted_per_step": 1.772, "drafted": 552, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 74, "name": "chat-en", "speedup": 1.3011, "steps": 184, "tok_s_off": 28.61, "tok_s_on": 37.23}
+{"accept_rate": 0.7226, "accepted": 349, "accepted_per_step": 2.168, "drafted": 483, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 221, "name": "json-extract", "speedup": 1.4758, "steps": 161, "tok_s_off": 27.95, "tok_s_on": 41.25}
+[spec_bench] drafter mtp: desync 0, steps 2950
+[spec_bench] summarize: TEXT DIFFERS at 20  off margin 0.002009  (near-tie, C12 (a))
+[spec_bench]   rows at 20: off (1852, 0.002009, 6.5152, 6.5057)  on {'via': 'verify', 'top1': 7243, 'gap': 0.007913, 'logit': 6.5245, 'second': 6.487, 'off_logit': 6.487}  |drift| at the split 0.0282  (before: n 20  median 0.0005  max 0.0568)  in block 9  replay ok
+[spec_bench] mtp k=3 on 6 prompt: mean x1.49  worst x1.16 (chat-it)  identical 5/6  accepted 2091/2923 (71.5%) in 977 steps  = 2.21 accepted tokens/step
+[spec_bench] goals: mean >= 1.50x -> no, no prompt below 0.97x -> yes
+-- llama-server off start 18:42:07
+== up (18:43:42): llama-server up on 8091 
+== llama off exit 0 (18:45:29)
+[llama off] code-write: pred 256 tok/s 15.978552897030696 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] code-edit: pred 256 tok/s 15.511122508913726 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] summarize: pred 256 tok/s 15.43068960841085 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] chat-it: pred 256 tok/s 16.01866457104843 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] chat-en: pred 256 tok/s 16.022826558557618 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] json-extract: pred 256 tok/s 15.815714059332496 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] wrote llama-off.json
+== llama off exit 0 (18:45:29)
+-- llama-server on start 18:45:29
+== up (18:45:44): llama-server up on 8091 
+== llama on exit 0 (18:46:23)
+[llama on] code-write: pred 256 tok/s 46.22463468489936 draft 180.0/222.0 = 0.8108 in 74.0 steps per_pos {'0': 69.0, '1': 61.0, '2': 50.0}
+[llama on] code-edit: pred 256 tok/s 46.03001084503157 draft 185.0/210.0 = 0.881 in 70.0 steps per_pos {'0': 70.0, '1': 58.0, '2': 57.0}
+[llama on] summarize: pred 167 tok/s 35.66255659282512 draft 108.0/174.0 = 0.6207 in 58.0 steps per_pos {'0': 45.0, '1': 35.0, '2': 28.0}
+[llama on] chat-it: pred 256 tok/s 37.755460105804126 draft 162.0/278.0 = 0.5827 in 93.0 steps per_pos {'0': 71.0, '1': 53.0, '2': 38.0}
+[llama on] chat-en: pred 256 tok/s 38.961509237468256 draft 165.0/265.0 = 0.6226 in 89.0 steps per_pos {'0': 69.0, '1': 59.0, '2': 37.0}
+[llama on] json-extract: pred 80 tok/s 36.808455321524185 draft 50.0/87.0 = 0.5747 in 29.0 steps per_pos {'0': 20.0, '1': 16.0, '2': 14.0}
+[llama on] wrote llama-on.json
+0.22.946.971 I slot print_timing: id  0 | task 1 | draft acceptance = 0.81081 (  180 accepted /   222 generated), mean len =  3.43
+0.29.461.535 I slot print_timing: id  1 | task 81 | draft acceptance = 0.88095 (  185 accepted /   210 generated), mean len =  3.64
+0.35.157.779 I slot print_timing: id  2 | task 156 | draft acceptance = 0.62069 (  108 accepted /   174 generated), mean len =  2.86
+0.42.450.783 I slot print_timing: id  3 | task 219 | draft acceptance = 0.58273 (  162 accepted /   278 generated), mean len =  2.74
+0.49.382.686 I slot print_timing: id  0 | task 317 | draft acceptance = 0.62264 (  165 accepted /   265 generated), mean len =  2.85
+0.52.176.052 I slot print_timing: id  1 | task 412 | draft acceptance = 0.57471 (   50 accepted /    87 generated), mean len =  2.72
+== llama on exit 0 (18:46:23)
+== compare exit 0 (18:46:23)
+prompt         llama acc/draft    rate |  ours acc/draft    rate ours/llama | tok/s off llama on  ours on  ident llama text
+code-write         180.0/222.0   0.811 |         368/430   0.856       1.06 |      28.3     46.2     46.9   True     DIFFER
+code-edit          185.0/210.0   0.881 |         372/418   0.890       1.01 |      27.2     46.0     46.0   True     DIFFER
+summarize          108.0/174.0   0.621 |         372/416   0.894       1.44 |      26.8     35.7     44.6  False     DIFFER
+chat-it            162.0/278.0   0.583 |         304/624   0.487       0.84 |      28.6     37.8     33.3   True     DIFFER
+chat-en            165.0/265.0   0.623 |         326/552   0.591       0.95 |      28.6     39.0     37.2   True     DIFFER
+json-extract         50.0/87.0   0.575 |         349/483   0.723       1.26 |      27.9     36.8     41.2   True     DIFFER
+TOTAL llama accepted 850.0/1236.0 = 0.6877   ours 2091/2923 = 0.7154   ratio 1.040
+GOAL ours >= 0.85x llama.cpp (0.5845): yes
+  per-prompt ratio code-write: 1.056 ok
+  per-prompt ratio code-edit: 1.010 ok
+  per-prompt ratio summarize: 1.441 ok
+  per-prompt ratio chat-it: 0.836 UNDER
+  per-prompt ratio chat-en: 0.949 ok
+  per-prompt ratio json-extract: 1.257 ok
+ours identical 5/6 (C12, the bench's own verdict) · llama same text with/without draft 0/6
+llama sanity: the no-draft run drafted 0 (must be 0)
+== canary gemma4 exit 0 (18:47:21)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (18:46:54)
+== regress gemma4: ppl 18:46:54
+== ppl exit 0 (18:47:21)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 9.6s)
+chat-it: max |dp| 1.95e-06 over top-10
+chat-en: max |dp| 5.65e-07 over top-10
+code: max |dp| 1.21e-05 over top-10
+raw: max |dp| 5.51e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (18:52:38)
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+258 passed, 7 skipped, 1 warning in 315.43s (0:05:15)
+ 18:52:38 up 1 day, 10 min,  3 users,  load average: 2.28, 2.10, 4.89
+total 224
+-rw-rw-r-- 1 alvise alvise   817 Dec  2 18:47 canary.log
+-rw-rw-r-- 1 alvise alvise  1376 Dec  2 18:46 compare.log
+-rw-rw-r-- 1 alvise alvise  3588 Dec  2 18:46 compare.py
+-rw-rw-r-- 1 alvise alvise 64006 Dec  2 18:37 llama-help.log
+-rw-rw-r-- 1 alvise alvise   911 Dec  2 18:45 llama-off-chat-en.txt
+-rw-rw-r-- 1 alvise alvise   818 Dec  2 18:44 llama-off-chat-it.txt
+-rw-rw-r-- 1 alvise alvise  1041 Dec  2 18:44 llama-off-code-edit.txt
+-rw-rw-r-- 1 alvise alvise   649 Dec  2 18:44 llama-off-code-write.txt
+-rw-rw-r-- 1 alvise alvise  3205 Dec  2 18:44 llama-off-first-response.json
+-rw-rw-r-- 1 alvise alvise  2939 Dec  2 18:45 llama-off.json
+-rw-rw-r-- 1 alvise alvise   464 Dec  2 18:45 llama-off-json-extract.txt
+-rw-rw-r-- 1 alvise alvise   643 Dec  2 18:45 llama-off.log
+-rw-rw-r-- 1 alvise alvise  1023 Dec  2 18:44 llama-off-summarize.txt
+-rw-rw-r-- 1 alvise alvise   895 Dec  2 18:46 llama-on-chat-en.txt
+-rw-rw-r-- 1 alvise alvise   818 Dec  2 18:46 llama-on-chat-it.txt
+-rw-rw-r-- 1 alvise alvise   647 Dec  2 18:45 llama-on-code-edit.txt
+-rw-rw-r-- 1 alvise alvise   663 Dec  2 18:45 llama-on-code-write.txt
+-rw-rw-r-- 1 alvise alvise  3267 Dec  2 18:45 llama-on-first-response.json
+-rw-rw-r-- 1 alvise alvise  3495 Dec  2 18:46 llama-on.json
+-rw-rw-r-- 1 alvise alvise   135 Dec  2 18:46 llama-on-json-extract.txt
+-rw-rw-r-- 1 alvise alvise   858 Dec  2 18:46 llama-on.log
+-rw-rw-r-- 1 alvise alvise   806 Dec  2 18:46 llama-on-summarize.txt
+-rw-rw-r-- 1 alvise alvise  3913 Dec  2 18:42 llamarun.py
+-rw-rw-r-- 1 alvise alvise  9844 Dec  2 18:46 llama-server-8091.log
+-rw-rw-r-- 1 alvise alvise  9498 Dec  2 18:45 llama-server-off.log
+-rw-rw-r-- 1 alvise alvise  9844 Dec  2 18:46 llama-server-on.log
+-rw-rw-r-- 1 alvise alvise    24 Dec  2 18:43 llama-start-off.log
+-rw-rw-r-- 1 alvise alvise    24 Dec  2 18:45 llama-start-on.log
+-rw-rw-r-- 1 alvise alvise    98 Dec  2 18:37 llama-version.log
+drwxrwxr-x 2 alvise alvise  4096 Dec  2 18:37 prompts
+-rw-rw-r-- 1 alvise alvise    86 Dec  2 18:37 prompts.log
+-rw-rw-r-- 1 alvise alvise   753 Dec  2 18:52 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise  2420 Dec  2 18:41 spec-mtp-k3.json
+-rw-rw-r-- 1 alvise alvise  4503 Dec  2 18:41 spec-mtp-k3.log
+== end 18:52:38 job_rc=0
