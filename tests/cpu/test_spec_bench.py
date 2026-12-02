@@ -10,6 +10,9 @@ the exit code says when the text changes. `dev=None` switches the device syncs o
 The bottom of the file is the reading of a split: a model whose `verify` rows are not its
 `forward` rows lets a trace be checked against arithmetic (`_Drift`), and the same split
 asked of the paths with no drafter must come back agreeing.
+
+`--profile` (plan S34 step 1) is checked the same way: the pieces it times, the transport
+prewarm that has to come before them, and that taking a cycle apart never runs an answer.
 """
 import importlib.util
 import json
@@ -19,6 +22,7 @@ import pathlib
 import pytest
 import torch
 from fake_model import FakeModel
+from pynference.spec import MTPDrafter, SpecController
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("spec_bench_mod",
@@ -387,3 +391,99 @@ def test_the_control_can_be_switched_off_and_its_paths_are_checked(bench, capsys
     assert _run(bench, ["--control-decode", ""])[1]["control"] == {}
     assert sb.main(["-m", "fake.gguf", "-o", str(bench), "--control-decode", "graph,zzz"]) == 2
     assert "unknown path(s) ['zzz']" in capsys.readouterr().out
+
+
+# ---- `--profile`: one cycle taken apart (plan S34 step 1) ----
+
+class _Head:
+    """A nextn head small enough for the CPU: `step` answers one row and hands the same
+    hidden state back, which is all the profile needs to time a step and a draft."""
+    def __init__(self, target, tp):
+        self.target, self.tp = target, tp
+        self.steps = 0
+
+    def step(self, token, h, pos):
+        self.steps += 1
+        return FakeModel.logits_for([token]), h
+
+
+class _Dr:
+    """The transport a proposal needs: one int32 tensor broadcast from rank 0 (3.4)."""
+    device = None
+
+    def broadcast(self, t, src=0):
+        return t
+
+
+def _mtp(kind, k, model, warn=lambda msg: None, draft_model=None):
+    """`--spec mtp` with the fake head: `make_spec` would ask the target's architecture
+    for a head file, and the fake model has no architecture to ask."""
+    return MTPDrafter(_Head(model, _Dr())), SpecController(k)
+
+
+class _NoSession:
+    """`--profile` times pieces, never an answer: building a `Session` would mean the
+    profile walked the loop it is meant to take apart."""
+    def __init__(self, *a, **k):
+        raise AssertionError("the profile must not run a generation")
+
+
+def _profile(bench, monkeypatch, extra=()):
+    monkeypatch.setattr(sb, "make_spec", _mtp)
+    monkeypatch.setattr(sb, "Session", _NoSession)
+    return sb.main(["-m", "fake.gguf", "-o", str(bench), "--spec", "mtp", "--spec-k", "3",
+                    "--warmup", "1", "--profile-iters", "3", "--profile", *extra])
+
+
+def test_the_cost_table_divides_a_cycle_by_one_token_of_the_plain_loop():
+    cost = sb._cost_table(decode=10.0, sample=1.0, draft={1: 1.0, 2: 2.0, 3: 3.0},
+                          verify={2: {"verify": 11.0, "rollback": 0.5, "graph_width": 2},
+                                  3: {"verify": 12.0, "rollback": 0.5, "graph_width": None}})
+    assert cost == {"2": round((11.0 + 0.5 + 1.0 + 2 * 1.0) / 11.0, 4),
+                    "3": round((12.0 + 0.5 + 2.0 + 3 * 1.0) / 11.0, 4)}, \
+        "a cycle is verify + rollback + the proposal + one sample per row"
+
+
+def test_the_profile_times_every_piece_of_a_cycle(bench, monkeypatch, capsys):
+    assert _profile(bench, monkeypatch) == 0
+    doc = json.loads(bench.read_text(encoding="utf-8"))
+    ts = list(range(2, FakeModel.spec_max + 1))            # every width the loop can ask
+    assert doc["decode_step"] > 0 and doc["sample"] > 0 and doc["ngram"] >= 0
+    assert doc["decode"] == "graph", "the path it measured, next to the timings"
+    assert sorted(doc["verify"], key=int) == [str(t) for t in ts]
+    assert sorted(doc["draft"], key=int) == [str(k) for k in range(1, FakeModel.spec_max)]
+    assert sorted(doc["cost"], key=int) == [str(t) for t in ts]
+    assert doc["step"] > 0 and doc["broadcast"] > 0
+    assert doc["prefill"] == 512 and doc["n_prompt"] < 512, \
+        "a context deeper than the prompt is measured by repeating it"
+    out = capsys.readouterr().out
+    assert "prewarm ok" in out and "head step" in out and "cost[T] of a cycle" in out
+    assert "graph eager" in out, "the fake model captures no verify width"
+
+
+def test_the_profile_costs_no_generation_and_names_the_transport_first(bench, monkeypatch,
+                                                                       capsys):
+    _profile(bench, monkeypatch)                           # _NoSession raises if used
+    out = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("[profile]")]
+    assert out[0].startswith("[profile] prompt"), "the round says what it measured"
+    assert "prewarm ok" in out[1], "the transport buffers are final before any measurement"
+
+
+def test_a_profile_that_cannot_prewarm_measures_nothing(bench, monkeypatch, capsys):
+    class _NoVerify(FakeModel):
+        def verify(self, tokens):
+            raise RuntimeError("oneCCL said no")
+
+    monkeypatch.setattr(sb, "load_model",
+                        lambda g, tp, max_ctx=4096: _model(g, tp, max_ctx, cls=_NoVerify))
+    assert _profile(bench, monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "PREWARM FAILED RuntimeError: oneCCL said no" in out
+    assert "cost[T] of a cycle" not in out
+    assert json.loads(bench.read_text(encoding="utf-8")).get("cost") is None, \
+        "the settings are still written, with nothing measured in them"
+
+
+def test_a_prompt_the_option_does_not_offer_is_said_so(bench, monkeypatch, capsys):
+    assert _profile(bench, monkeypatch, ["--profile-prompt", "zzz"]) == 2
+    assert "--profile-prompt 'zzz' is not one of" in capsys.readouterr().out

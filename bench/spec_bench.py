@@ -54,6 +54,17 @@ the cold cost instead.
 Greedy only (`temp 0`): the two paths must agree token for token, and the
 timings are the point. Like every TP script here, both ranks run the same loop
 and make the same host-side decisions (3.4); only rank 0 prints and writes.
+
+`--profile` (plan S34 step 1) measures the pieces of one cycle instead of the
+whole answer, on one prompt: what a proposal costs, what a `verify` costs for
+each block width the loop can ask for, and what the rest of the cycle costs
+(the host sampling of a row, the broadcast of the proposals, the rollback). It
+ends with `cost[T]`, the cost of a cycle of `T` rows in decode steps: those are
+the constants `SpecController` carries, because a controller that read the
+clock would let the two ranks choose a different `k` and one of them would
+wait forever on a collective (3.4). One JSON to `-o` (default
+`$PYI_JOB_OUT/spec_profile_<model>.json`), lines prefixed `[profile]`, exit 0
+when the table came out non-empty.
 """
 import argparse
 import json
@@ -69,7 +80,8 @@ from pynference.engine import Session  # noqa: E402
 from pynference.gguf import GGUFFile  # noqa: E402
 from pynference.models import load_model  # noqa: E402
 from pynference.parallel import TP  # noqa: E402
-from pynference.spec import SPEC_KINDS, make_spec  # noqa: E402
+from pynference.sampling import Sampler  # noqa: E402
+from pynference.spec import NGramDrafter, SPEC_KINDS, make_spec  # noqa: E402
 from pynference.tokenizer import chat_prompt, load_tokenizer  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -397,6 +409,227 @@ def summarize(recs, spec, k, say, control=None):
     return 1 if broken else 0
 
 
+# ---- `--profile`: the pieces of one cycle (plan S34 step 1) ----
+
+def _timeit(fn, dev, iters: int, warmup: int) -> float:
+    """Seconds per call: the median of `iters` timed calls of `fn`, after `warmup`
+    discarded ones.
+
+    The same methodology as `_timed` above, `_timeit` in `bench/spec_cost.py` and the
+    S33 battery: every rank calls `fn` (it walks the model, and the model walks the
+    collectives), and a device sync closes every call so a number is one call and not
+    a queued queue. Median rather than mean because one page fault or one Triton
+    compile would drag a mean of twenty calls, and nothing here is smoother than
+    that: the point of these numbers is to be compared to each other."""
+    for _ in range(warmup):
+        fn()
+    _sync(dev)
+    ts = []
+    for _ in range(iters):
+        _sync(dev)
+        t0 = time.perf_counter()
+        fn()
+        _sync(dev)
+        ts.append(time.perf_counter() - t0)
+    return statistics.median(ts)
+
+
+def _cost_table(decode: float, sample: float, draft: dict, verify: dict) -> dict:
+    """`cost[T]`: one speculative cycle of `T` rows over one token of the plain loop.
+
+    A cycle spends `verify(T)`, its `rollback`, the proposal that filled the block
+    (`draft(T-1)`) and one host sampling per row; a token of the loop spends `decode`
+    and one sampling. The sampling is charged at the worst case (`T` rows): the loop
+    samples the pending row plus one per accepted token, so `T` is an upper bound and
+    the cost stays independent of the acceptance, which is the numerator of the gain.
+
+    These are the constants `SpecController` is given in code (plan S34 step 3): the
+    two ranks must divide the same numbers, and reading the clock is how one of them
+    ends up waiting forever on a collective (3.4)."""
+    base = decode + sample
+    return {str(T): round((verify[T]["verify"] + verify[T]["rollback"]
+                           + draft.get(T - 1, 0.0) + T * sample) / base, 4)
+            if base > 0 else None for T in sorted(verify)}
+
+
+def _profile_prewarm(model, dev, ids, say) -> bool:
+    """The transport buffers at their final size before the first measurement (the job
+    rule S33 left to the sections after it): a short `forward`, an `empty_cache`, then one
+    `verify` at the widest block this run will ever send.
+
+    `parallel.TP._buf` keeps one buffer per (purpose, dtype) and reallocates when a bigger
+    message arrives; oneCCL registering a new address over the weights ends in
+    `UR_RESULT_ERROR_OUT_OF_RESOURCES`, which is how jobs S31-2, S31-4 and S31-10 died, in
+    the head gather of `_verify_body`. `decode` gathers one row and stays under the floor
+    the buffer starts at, `verify` gathers `T` of them.
+
+    Non-fatal, and the handler touches no device call (the shape of S31-9's failure). The
+    state it leaves dirty costs nothing: every round below starts with `_profile_prefill`."""
+    try:
+        model.reset()
+        model.forward([int(t) for t in ids[:5]])
+        if dev is not None:
+            torch.xpu.empty_cache()
+        T = int(model.spec_max)
+        pos0 = model.n_past
+        model.verify([int(ids[i % len(ids)]) for i in range(T)])
+        model.rollback(pos0 + 1)              # only the first row of the block stays
+    except Exception as exc:                  # noqa: BLE001: see the docstring
+        say(f"[profile] PREWARM FAILED {type(exc).__name__}: {exc}", flush=True)
+        return False
+    say(f"[profile] prewarm ok T={model.spec_max}", flush=True)
+    return True
+
+
+def _profile_prefill(model, dev, ids, n: int) -> int:
+    """Reset and feed `n` prompt tokens: every round measures on the same context, so a
+    `verify` at `T` and the one before it see the same KV to read (the S33 battery did the
+    same with 512 tokens, which is what makes these `c(T)` comparable to its c(T))."""
+    model.reset()
+    model.forward([int(t) for t in ids[:n]])
+    _sync(dev)
+    return n
+
+
+@torch.inference_mode()
+def profile_model(model, tok, dev, drafter, p, prefill: int, iters: int, warmup: int,
+                  say) -> dict:
+    """One cycle, taken apart, on one prompt: the numbers of S34 step 1.
+
+    Every loop is driven by constants of the model (`spec_max`) and of the options
+    (`iters`, `prefill`) and by nothing else: both ranks walk the same sequence of
+    collectives (3.4), only rank 0 prints. The whole thing runs under
+    `inference_mode` because that is the regime `decode`/`verify` really live in, and
+    the buffers they write are born as inference tensors (the S31-2 failure)."""
+    ids = prompt_ids(tok, p)
+    if not ids:                               # nothing to prefill: no round means sense
+        say(f"[profile] prompt {p['name']} encodes to nothing: nothing to measure",
+            flush=True)
+        return {}
+    spec_max = int(model.spec_max)
+    # the rounds of each group re-prefill, but a group's own rounds walk the model a token
+    # at a time (a `verify` may only roll back to `pos0 + 1`, C11), so the context of a
+    # group ends up a few dozen tokens deeper than it started: this is what pays for that
+    room = model.max_ctx - spec_max - 4 * (iters + warmup) - 8
+    n_prefill = max(8, min(prefill, room))
+    feed = [int(t) for t in ids[:n_prefill]]
+    while len(feed) < n_prefill:              # a deeper context than the prompt: repeat it
+        feed.append(int(ids[len(feed) % len(ids)]))
+    say(f"[profile] prompt {p['name']} ({len(ids)} ids), prefill {n_prefill},"
+        f" {iters} iterations after {warmup}, decode"
+        f" graph={getattr(model, 'use_graph', None)}"
+        f" fused={getattr(model, 'fast_decode', None)},"
+        f" drafter {type(drafter).__name__}", flush=True)
+    if not _profile_prewarm(model, dev, ids, say):
+        return {}
+
+    out = {"prompt": p["name"], "n_prompt": len(ids), "prefill": n_prefill,
+           "iters": iters, "warmup": warmup, "spec_max": spec_max}
+
+    # ---- one token of the plain loop: the unit every other number is divided by ----
+    _profile_prefill(model, dev, feed, n_prefill)
+    decode = _timeit(lambda: model.decode(int(ids[1])), dev, iters, warmup)
+    out["decode_step"] = decode            # not "decode": that key is the --decode path
+    say(f"[profile] decode           {decode * 1e3:8.3f} ms   1.000  (the unit)", flush=True)
+
+    # ---- the rest of the cycle: a sampled row, the broadcast, the rollback ----
+    # `sampling.sample` moves the whole row to the host (`float().cpu()`), which at
+    # n_vocab 262144 is a megabyte per decision, and the speculative loop does one per
+    # accepted token: the first thing the "resto del ciclo" question is really about.
+    _profile_prefill(model, dev, feed, n_prefill)
+    pos0 = model.n_past
+    rows = model.verify([feed[i % len(feed)] for i in range(2)])
+    model.rollback(pos0 + 1)
+    sampler = Sampler(**GREEDY)
+    sample = _timeit(lambda: sampler(rows[0]), dev, iters, warmup)
+    out["sample"] = sample
+    say(f"[profile] sample one row   {sample * 1e3:8.3f} ms"
+        f"  {sample / decode:6.3f}  (x T rows per cycle)", flush=True)
+
+    tp = getattr(drafter, "tp", None)
+    if tp is not None and hasattr(tp, "broadcast"):
+        msg = torch.zeros(max(1, spec_max - 1), dtype=torch.int32, device=tp.device)
+        bcast = _timeit(lambda: tp.broadcast(msg, src=0), dev, iters, warmup)
+        out["broadcast"] = bcast
+        say(f"[profile] broadcast k ids  {bcast * 1e3:8.3f} ms"
+            f"  {bcast / decode:6.3f}  (once per cycle)", flush=True)
+
+    # ---- a verify of every width the loop can ask for, and its rollback ----
+    verify = {}
+    for T in range(2, spec_max + 1):
+        _profile_prefill(model, dev, feed, n_prefill)
+        toks = [feed[i % len(feed)] for i in range(T)]
+        pick = getattr(model, "_pick_verify_graph", None)
+        width = pick(T, model.n_past) if pick is not None else None
+        for _ in range(max(2, warmup)):       # a width pays its capture once (the S32 trap)
+            pos0 = model.n_past
+            model.verify(toks)
+            model.rollback(pos0 + 1)
+        vs, rs = [], []
+        for _ in range(iters):                # a rollback keeps one row: the context walks
+            _sync(dev)
+            t0 = time.perf_counter()
+            pos0 = model.n_past
+            model.verify(toks)
+            _sync(dev)
+            t1 = time.perf_counter()
+            model.rollback(pos0 + 1)
+            _sync(dev)
+            vs.append(t1 - t0)
+            rs.append(time.perf_counter() - t1)
+        v, r = statistics.median(vs), statistics.median(rs)
+        verify[T] = {"verify": v, "rollback": r, "graph_width": width}
+        say(f"[profile] verify T={T:<2d}     {v * 1e3:8.3f} ms  {v / decode:6.3f}"
+            f"   graph {'eager' if width is None else width}"
+            f"   rollback {r * 1e3:6.3f} ms", flush=True)
+    out["verify"] = verify
+
+    # ---- one proposal: the head's step, the whole draft, and n-gram for reference ----
+    draft = {}
+    has_head = getattr(drafter, "head", None) is not None
+    for k in range(1, spec_max):
+        _profile_prefill(model, dev, feed, n_prefill)
+        drafter.begin(feed)
+        ctx = feed + [feed[-1]]
+        t = _timeit(lambda: drafter.draft(ctx, k), dev, iters, warmup)
+        draft[k] = t
+        per_step = "" if not has_head else f"  {t / k / decode:6.3f}/step"
+        say(f"[profile] draft k={k:<2d}     {t * 1e3:8.3f} ms  {t / decode:6.3f}{per_step}",
+            flush=True)
+    out["draft"] = draft
+
+    head = getattr(drafter, "head", None)
+    if head is not None:
+        _profile_prefill(model, dev, feed, n_prefill)
+        drafter.begin(feed)
+        pos, state = int(model.n_past), [feed[-1], drafter.h]
+        if state[1] is not None:              # a head that lost the hidden state has
+            # nothing to step on (the drafter says so with its own `desync`)
+            def one_step():
+                logit, h = head.step(state[0], state[1], pos)
+                state[1] = h
+                state[0] = int(logit.argmax())    # what `draft` does between two steps
+
+            step = _timeit(one_step, dev, iters, warmup)
+            out["step"] = step
+            say(f"[profile] head step        {step * 1e3:8.3f} ms"
+                f"  {step / decode:6.3f}  (one proposal token)", flush=True)
+
+    ngram = NGramDrafter()
+    ngram.begin(feed)
+    ctx = feed + [feed[-1]]
+    ngram_t = _timeit(lambda: ngram.draft(ctx, spec_max - 1), None, iters, warmup)
+    out["ngram"] = ngram_t
+    say(f"[profile] ngram draft      {ngram_t * 1e3:8.3f} ms"
+        f"  {ngram_t / decode:6.3f}  (host only, no head)", flush=True)
+
+    out["cost"] = _cost_table(decode, sample, draft, verify)
+    say("[profile] cost[T] of a cycle, in decode steps (the constants of S34 step 3): "
+        + "  ".join(f"T={t} {c}" for t, c in sorted(out["cost"].items())), flush=True)
+    model.reset()
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="speculative decoding, measured (C15)")
     ap.add_argument("-m", "--model", required=True, help="GGUF file (first shard if split)")
@@ -418,6 +651,17 @@ def main(argv=None) -> int:
                     help="comma list of non-speculative decode paths to re-answer a diverging"
                          " prompt through ('' skips the control); a text that changes here too"
                          " is not the drafter's doing")
+    ap.add_argument("--profile", action="store_true",
+                    help="measure the pieces of one cycle instead of the whole answer"
+                         " (plan S34 step 1): one proposal, one verify per width, the rest"
+                         " of the cycle, and cost[T] in decode steps")
+    ap.add_argument("--profile-prompt", default=None,
+                    help="which golden prompt to profile (default: the first one)")
+    ap.add_argument("--profile-prefill", type=int, default=512,
+                    help="prompt tokens fed before each round (512, like the S33 battery,"
+                         " so these c(T) compare with its c(T))")
+    ap.add_argument("--profile-iters", type=int, default=20,
+                    help="timed rounds of each measured piece (their median)")
     ap.add_argument("-o", "--out", default=None, help="output JSON (default $PYI_JOB_OUT)")
     args = ap.parse_args(argv)
 
@@ -443,6 +687,29 @@ def main(argv=None) -> int:
         return 2
     say(f"[{tag}] {args.decode}, ctx {args.ctx}, max_tokens {args.max_tokens},"
         f" spec {args.spec} k={controller.k()}, warmup {args.warmup}", flush=True)
+
+    if args.profile:
+        # the cycle taken apart (S34 step 1): no Session, no answer, nothing to compare
+        # the text against -- just the pieces, on the path --decode selected
+        name = args.profile_prompt
+        p = next((q for q in PROMPTS if name in (None, q["name"])), None)
+        if p is None:
+            say(f"[profile] --profile-prompt {name!r} is not one of"
+                f" {[q['name'] for q in PROMPTS]}")
+            tp.close()
+            return 2
+        prof = profile_model(model, tok, dev, drafter, p, args.profile_prefill,
+                             args.profile_iters, args.warmup, say)
+        prof.update({"model": tag, "spec": args.spec, "decode": args.decode,
+                     "ctx": args.ctx, "draft_head": args.spec_draft_model})
+        out_path = args.out or os.path.join(os.environ.get("PYI_JOB_OUT", "."),
+                                            f"spec_profile_{tag}.json")
+        if tp.is_main:
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(prof, f)
+            say(f"[profile] wrote {out_path}", flush=True)
+        tp.close()
+        return 0 if prof.get("cost") else 1
 
     sess_off = Session(model, tok)                     # the loop of today
     sess_on = Session(model, tok, drafter, controller)
