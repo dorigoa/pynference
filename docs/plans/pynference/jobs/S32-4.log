@@ -1,0 +1,98 @@
+== start 15:07:58
+-- spec_bench --spec-k 3 (the card's default) start 15:07:58
+== spec_bench k=3 exit 1 (15:13:42)
+{"accept_rate": 0.3717, "accepted": 142, "accepted_per_step": 1.109, "drafted": 382, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 129, "name": "code-write", "speedup": 1.1412, "steps": 128, "tok_s_off": 28.34, "tok_s_on": 32.34}
+{"accept_rate": 0.7707, "accepted": 316, "accepted_per_step": 2.29, "drafted": 410, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 464, "name": "code-edit", "speedup": 1.7612, "steps": 138, "tok_s_off": 27.21, "tok_s_on": 47.92}
+[control] summarize: off graph vs off fused: identical
+[control] summarize: off graph vs off torch: identical
+{"accept_rate": 0.905, "accepted": 324, "accepted_per_step": 1.862, "drafted": 358, "first_diff": 20, "gap": 0.015132, "identical": false, "n_gen": 256, "n_prompt": 513, "name": "summarize", "speedup": 1.9291, "steps": 174, "tok_s_off": 26.79, "tok_s_on": 51.68, "trace": {"blocks_to_diff": 6, "drift_at_diff": 0.1964, "drift_before": {"max": 0.4987, "median": 0.0003, "n": 20}, "drift_curve": [[0, 0.0], [1, 0.0011], [2, 0.001], [3, 0.0003], [4, 0.0008], [5, 0.0002], [6, 0.0001], [7, 0.0001], [8, 0.0001], [9, 0.0039], [10, 0.0001], [11, 0.0001], [12, 0.0002], [13, 0.0002], [14, 0.0003], [15, 0.0015], [16, 0.156], [17, 0.0715], [18, 0.4987], [19, 0.2482]], "off_row": [7243, 0.015132, 6.5263, 6.4542], "on_row": {"gap": 0.090103, "logit": 6.7958, "off_logit": 6.3299, "second": 6.3953, "top1": 1852, "via": "verify"}, "replay_ok": true}}
+{"accept_rate": 0.4177, "accepted": 66, "accepted_per_step": 1.222, "drafted": 158, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 78, "name": "chat-it", "speedup": 1.0697, "steps": 54, "tok_s_off": 28.61, "tok_s_on": 30.6}
+{"accept_rate": 0.3429, "accepted": 72, "accepted_per_step": 1.029, "drafted": 210, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 74, "name": "chat-en", "speedup": 1.0592, "steps": 70, "tok_s_off": 28.63, "tok_s_on": 30.33}
+[control] json-extract: off graph vs off fused: first token differs at 27
+[control] json-extract: off graph vs off torch: first token differs at 48
+{"accept_rate": 0.4754, "accepted": 261, "accepted_per_step": 1.426, "drafted": 549, "first_diff": 27, "gap": 0.057567, "identical": false, "n_gen": 256, "n_prompt": 221, "name": "json-extract", "speedup": 1.3954, "steps": 183, "tok_s_off": 27.97, "tok_s_on": 39.04, "trace": {"blocks_to_diff": 7, "drift_at_diff": 0.0726, "drift_before": {"max": 0.2492, "median": 0.0701, "n": 27}, "drift_curve": [[0, 0.0866], [1, 0.2492], [2, 0.035], [3, 0.1118], [4, 0.1232], [5, 0.1049], [6, 0.1213], [7, 0.0589], [8, 0.0701], [9, 0.0204], [10, 0.0968], [11, 0.0776], [12, 0.1377], [13, 0.0193], [14, 0.0211], [15, 0.137], [16, 0.0278], [17, 0.0663], [18, 0.0158], [19, 0.0088], [20, 0.068], [21, 0.0429], [22, 0.1348], [23, 0.0817], [24, 0.0268], [25, 0.0092], [26, 0.0913]], "off_row": [46788, 0.045211, 25.5828, 25.4478], "on_row": {"gap": 0.000501, "logit": 25.5102, "off_logit": 25.5102, "second": 25.5087, "top1": 46788, "via": "forward"}, "replay_ok": false}}
+[spec_bench] summarize: TEXT DIFFERS at 20  off margin 0.015132  (near-tie, C12)
+[spec_bench]   rows at 20: off (7243, 0.015132, 6.5263, 6.4542)  on {'via': 'verify', 'top1': 1852, 'gap': 0.090103, 'logit': 6.7958, 'second': 6.3953, 'off_logit': 6.3299}  |drift| at the split 0.1964  (before: n 20  median 0.0003  max 0.4987)  in block 6  replay ok
+[spec_bench] json-extract: TEXT DIFFERS at 27  off margin 0.057567  (BUG)
+[spec_bench]   rows at 27: off (46788, 0.045211, 25.5828, 25.4478)  on {'via': 'forward', 'top1': 46788, 'gap': 0.000501, 'logit': 25.5102, 'second': 25.5087, 'off_logit': 25.5102}  |drift| at the split 0.0726  (before: n 27  median 0.0701  max 0.2492)  in block 7  replay NOT OK
+[spec_bench] goals: mean >= 1.50x -> no, no prompt below 0.97x -> yes
+!! spec_bench k=3: a prompt was skipped or the two texts differ
+-- spec_bench --spec-k 1 (diagnostic: every full draft is T=2, a graph) start 15:13:42
+== spec_bench k=1 exit 1 (15:19:28)
+{"accept_rate": 0.5698, "accepted": 98, "accepted_per_step": 0.57, "drafted": 172, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 129, "name": "code-write", "speedup": 1.1556, "steps": 172, "tok_s_off": 28.3, "tok_s_on": 32.7}
+{"accept_rate": 0.8917, "accepted": 214, "accepted_per_step": 0.892, "drafted": 240, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 464, "name": "code-edit", "speedup": 1.4968, "steps": 240, "tok_s_off": 27.17, "tok_s_on": 40.67}
+[control] summarize: off graph vs off fused: identical
+[control] summarize: off graph vs off torch: identical
+{"accept_rate": 0.9528, "accepted": 242, "accepted_per_step": 0.953, "drafted": 254, "first_diff": 20, "gap": 0.002009, "identical": false, "n_gen": 256, "n_prompt": 513, "name": "summarize", "speedup": 1.5997, "steps": 254, "tok_s_off": 26.75, "tok_s_on": 42.79, "trace": {"blocks_to_diff": 9, "drift_at_diff": 0.0275, "drift_before": {"max": 0.0185, "median": 0.0003, "n": 20}, "drift_curve": [[0, 0.0], [1, 0.0002], [2, 0.0002], [3, 0.0039], [4, 0.0003], [5, 0.0001], [6, 0.0001], [7, 0.0002], [8, 0.0001], [9, 0.0024], [10, 0.0002], [11, 0.0015], [12, 0.0], [13, 0.0006], [14, 0.0001], [15, 0.002], [16, 0.0053], [17, 0.0026], [18, 0.0185], [19, 0.0115]], "off_row": [1852, 0.002009, 6.5152, 6.5057], "on_row": {"gap": 0.00469, "logit": 6.51, "off_logit": 6.4877, "second": 6.4877, "top1": 7243, "via": "verify"}, "replay_ok": true}}
+{"accept_rate": 0.6667, "accepted": 48, "accepted_per_step": 0.667, "drafted": 72, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 78, "name": "chat-it", "speedup": 1.0753, "steps": 72, "tok_s_off": 28.59, "tok_s_on": 30.74}
+{"accept_rate": 0.5106, "accepted": 48, "accepted_per_step": 0.511, "drafted": 94, "first_diff": null, "gap": null, "identical": true, "n_gen": 256, "n_prompt": 74, "name": "chat-en", "speedup": 1.0665, "steps": 94, "tok_s_off": 28.61, "tok_s_on": 30.52}
+[control] json-extract: off graph vs off fused: first token differs at 71
+[control] json-extract: off graph vs off torch: identical
+{"accept_rate": 0.7568, "accepted": 196, "accepted_per_step": 0.757, "drafted": 259, "first_diff": 48, "gap": 0.056153, "identical": false, "n_gen": 256, "n_prompt": 221, "name": "json-extract", "speedup": 1.5118, "steps": 259, "tok_s_off": 27.95, "tok_s_on": 42.25, "trace": {"blocks_to_diff": 20, "drift_at_diff": 0.0229, "drift_before": {"max": 0.3742, "median": 0.0239, "n": 48}, "drift_curve": [[0, 0.0139], [1, 0.0764], [2, 0.0393], [3, 0.0178], [4, 0.0042], [5, 0.033], [6, 0.0118], [7, 0.0162], [8, 0.0034], [9, 0.0298], [10, 0.0062], [11, 0.0343], [12, 0.0791], [13, 0.0135], [14, 0.0033], [15, 0.0245], [16, 0.0069], [17, 0.0111], [18, 0.0161], [19, 0.0004], [20, 0.019], [21, 0.0171], [22, 0.0496], [23, 0.0113], [24, 0.007], [25, 0.3742], [26, 0.2027], [27, 0.1285], [28, 0.1326], [29, 0.0355], [30, 0.0048], [31, 0.0426], [32, 0.0089], [33, 0.0018], [34, 0.0474], [35, 0.068], [36, 0.0354], [37, 0.0237], [38, 0.0504], [39, 0.0235]], "off_row": [236819, 0.102286, 22.4434, 22.2379], "on_row": {"gap": 0.017405, "logit": 22.4205, "off_logit": 22.4205, "second": 22.3856, "top1": 236828, "via": "verify"}, "replay_ok": false}}
+[spec_bench] summarize: TEXT DIFFERS at 20  off margin 0.002009  (near-tie, C12)
+[spec_bench]   rows at 20: off (1852, 0.002009, 6.5152, 6.5057)  on {'via': 'verify', 'top1': 7243, 'gap': 0.00469, 'logit': 6.51, 'second': 6.4877, 'off_logit': 6.4877}  |drift| at the split 0.0275  (before: n 20  median 0.0003  max 0.0185)  in block 9  replay ok
+[spec_bench] json-extract: TEXT DIFFERS at 48  off margin 0.056153  (BUG)
+[spec_bench]   rows at 48: off (236819, 0.102286, 22.4434, 22.2379)  on {'via': 'verify', 'top1': 236828, 'gap': 0.017405, 'logit': 22.4205, 'second': 22.3856, 'off_logit': 22.4205}  |drift| at the split 0.0229  (before: n 48  median 0.0239  max 0.3742)  in block 20  replay NOT OK
+[spec_bench] goals: mean >= 1.50x -> no, no prompt below 0.97x -> yes
+!! spec_bench k=1: a prompt was skipped or the two texts differ
+results/jobs/S32-4/spec-k1.log:[control] summarize: off graph vs off fused: identical
+results/jobs/S32-4/spec-k1.log:[control] summarize: off graph vs off torch: identical
+results/jobs/S32-4/spec-k1.log:[control] json-extract: off graph vs off fused: first token differs at 71
+results/jobs/S32-4/spec-k1.log:[control] json-extract: off graph vs off torch: identical
+results/jobs/S32-4/spec-k3.log:[control] summarize: off graph vs off fused: identical
+results/jobs/S32-4/spec-k3.log:[control] summarize: off graph vs off torch: identical
+results/jobs/S32-4/spec-k3.log:[control] json-extract: off graph vs off fused: first token differs at 27
+results/jobs/S32-4/spec-k3.log:[control] json-extract: off graph vs off torch: first token differs at 48
+== ref exit 0 (15:20:21)
+== ref righe 1, 251 byte
+== server launcher pid 359220 (15:20:21)
+== health: {"status": "ok", "model": "gemma-4-31B-it-Q8_0"} (15:20:56)
+[pynference] speculation: ngram, k=3
+== server live exit 0 (15:21:07)
+.....                                                                    [100%]
+5 passed in 10.28s
+== arresto server (15:21:07)
+== server launcher exit 0 (15:21:09)
+== 'server stopped cleanly' righe: 1
+[pynference] POST /v1/chat/completions -> 54 tok (prompt 22, finish stop, stream)
+[pynference] POST /v1/chat/completions -> 54 tok (prompt 22, finish stop)
+[pynference] POST /v1/chat/completions -> 8 tok (prompt 22, finish length)
+[pynference] POST /v1/chat/completions -> 8 tok (prompt 22, finish length)
+[pynference] POST /v1/chat/completions -> 8 tok (prompt 27, finish length)
+[pynference] POST /v1/chat/completions -> 54 tok (prompt 22, finish stop)
+[pynference] POST /v1/chat/completions -> 7 tok (prompt 22, finish stop)
+[pynference] server stopped cleanly
+== canary gemma4 exit 0 (15:22:05)
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (15:21:42)
+== regress gemma4: ppl 15:21:42
+== ppl exit 0 (15:22:05)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 8.6s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (15:27:21)
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+258 passed, 7 skipped, 1 warning in 314.31s (0:05:14)
+ 15:27:21 up 20:45,  3 users,  load average: 2.28, 1.99, 4.28
+total 52
+-rw-rw-r-- 1 alvise alvise  818 Dec  2 15:22 canary.log
+-rw-rw-r-- 1 alvise alvise  753 Dec  2 15:27 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise  829 Dec  2 15:20 ref.err
+-rw-rw-r-- 1 alvise alvise 1222 Dec  2 15:20 ref_raw.txt
+-rw-rw-r-- 1 alvise alvise  251 Dec  2 15:20 ref.txt
+-rw-rw-r-- 1 alvise alvise   99 Dec  2 15:21 server-live.log
+-rw-rw-r-- 1 alvise alvise 2348 Dec  2 15:21 server.log
+-rw-rw-r-- 1 alvise alvise 3335 Dec  2 15:19 spec-k1.json
+-rw-rw-r-- 1 alvise alvise 8143 Dec  2 15:19 spec-k1.log
+-rw-rw-r-- 1 alvise alvise 3158 Dec  2 15:13 spec-k3.json
+-rw-rw-r-- 1 alvise alvise 8006 Dec  2 15:13 spec-k3.log
+== end 15:27:21 job_rc=1
