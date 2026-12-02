@@ -53,7 +53,8 @@ S31-9 the canary and the 256 two-rank tests of `pytest tests/gpu` passed, i.e. e
 collective taken **after** the load was healthy while the only two processes that died
 were the two that talked before it. S31-3, with no warm-up at all, ran the whole
 7-length battery in 60 s. So: no device call before the weights, and the loader's blocks
-are handed back before the first (5-token) step.
+are handed back before the first (5-token) step. The room `TP._buf` still needs for a
+`verify`-sized collective is taken **after** the load instead, by `prewarm_verify_buffers`.
 
 Run only inside a GPU job (2.4).
 """
@@ -477,6 +478,42 @@ def timings(model, ids, tp, say):
             f"   c({T}) = {dt_v / dt_dec:4.2f}", flush=True)
 
 
+def prewarm_verify_buffers(model, tok, say):
+    """One `verify` at the widest block the run will ever send (T = spec_max), taken here --
+    after the healthy 5-token warm-up, before any measurement -- so that the persistent
+    transport buffers reach their final size once, in a line the log names.
+
+    `parallel.TP._buf` keeps one buffer per (purpose, dtype) and reallocates it when a
+    bigger message arrives; `parallel.py` itself says what that costs on a device that
+    already holds the weights: oneCCL registering a new address ends in
+    `UR_RESULT_ERROR_OUT_OF_RESOURCES`. `decode` gathers one row of the head, which stays
+    under the 1<<20 floor the buffer starts at, while `verify` gathers T rows: with
+    `n_vocab` = 262144 that is T * 262144 fp32 elements in `ag_out`, so **T >= 5** is the
+    first message big enough to move it (the layers' `ar` rows never get there: 8 * 5376).
+    Jobs S31-2, S31-4 and S31-10 died exactly
+    there, in the head gather of `_verify_body`, while the short battery of this same
+    worker, the canary and the 257 two-rank tests were green in the same window. Sizing the
+    room is the fix the report asks for in `pynference/parallel.py`, which is outside S31's
+    perimeter: until that lands, the harness sizes it by sending the real message, through
+    the real path, **after** the load -- a pre-load warm-up of the same buffers lost two
+    windows (module docstring).
+
+    Non-fatal, and the handler touches no device call: S31-9's `except` raised on its own
+    `empty_cache` and killed a run that was meant to survive the failure. If this fails the
+    battery runs anyway, fails where it used to fail, and finds one named line in front of
+    it. State left dirty costs nothing: `battery` and `timings` both start with a reset."""
+    t0 = time.perf_counter()
+    try:
+        model.verify(prompt_ids(tok, model.spec_max))
+    except Exception as exc:                       # noqa: BLE001: see the docstring
+        say(f"[gemma4] verify prewarm FAILED {type(exc).__name__}: {exc} "
+            f"({time.perf_counter() - t0:.1f}s) {time.strftime('%T')}", flush=True)
+        return False
+    say(f"[gemma4] verify prewarm ok T={model.spec_max} "
+        f"({time.perf_counter() - t0:.1f}s) {time.strftime('%T')}", flush=True)
+    return True
+
+
 @torch.inference_mode()
 def main():
     """Whole battery under `inference_mode`, the production regime: `decode` is only
@@ -514,6 +551,11 @@ def main():
     model.forward(prompt_ids(tok, 5))
     torch.xpu.synchronize(tp.device)
     say(f"[gemma4] warm-up ok {time.strftime('%T')}", flush=True)
+
+    # The widest collective of the run, once, on the way in: `TP._buf` must not have to grow
+    # while the weights and the cache already hold the device (see `prewarm_verify_buffers`).
+    arm(PHASE_WATCHDOG)
+    prewarm_verify_buffers(model, tok, say)
 
     # The C12 verdict first, the milliseconds last. S31-8 is why: the whole job (bash
     # included, since the `echo` after `timeout` never ran) was SIGTERMed from outside 8 s

@@ -351,6 +351,39 @@ def test_the_battery_never_calls_the_device_barrier():
         assert not _calls(_fn(name), "barrier"), f"{name} must not call tp.barrier()"
 
 
+def test_the_prewarm_sizes_the_transport_buffers_after_the_load():
+    """Jobs S31-2, S31-4 and S31-10 all died on the first `verify` head gather: `TP._buf`
+    reallocates when a message bigger than the 1<<20 it starts at arrives, and the gather of
+    T rows of the head (T >= 5) is that message while `decode`'s single row is not -- so the
+    first wide round of the battery is where a buffer grows on a device already holding 60 GB
+    of weights, the case `parallel.py`'s own comment marks `UR_RESULT_ERROR_OUT_OF_RESOURCES`.
+    Sizing that room is a `parallel.py` change (outside S31's perimeter, see the report), so
+    the harness takes it instead: one real `verify` at the widest T, after the load, before
+    any measurement. Two conditions the last windows taught: it must not be **before** the
+    load (S31-7/S31-9), and its handler must not touch the device (S31-9's `except` raised on
+    its own `empty_cache` and killed a run meant to survive the failure)."""
+    pre = _fn("prewarm_verify_buffers")
+    assert _calls(pre, "verify"), "the prewarm must send the real verify message"
+    banned = {"synchronize", "empty_cache", "empty", "zeros", "ones", "full", "randn", "to",
+              "barrier", "all_gather", "all_reduce"}
+    handlers = [n for n in ast.walk(pre) if isinstance(n, ast.ExceptHandler)]
+    assert handlers, "a failed prewarm must leave the battery running, not die"
+    in_handler = [f"{getattr(n.func, 'attr', None) or getattr(n.func, 'id', None)}"
+                  for h in handlers for n in ast.walk(h)
+                  if isinstance(n, ast.Call)
+                  and (getattr(n.func, "attr", None) in banned
+                       or getattr(n.func, "id", None) in banned)]
+    assert not in_handler, f"the handler must not touch the device (S31-9): {in_handler}"
+    m = _fn("main")
+    load = min(_calls(m, "load_model"))
+    pre_ = min(_calls(m, "prewarm_verify_buffers"))
+    bat = min(_calls(m, "battery"))
+    assert load < pre_ < bat, "prewarm after the weights and before the first length"
+    assert not ({"warm_collectives", "barrier"} & {
+        getattr(n.func, "attr", None) or getattr(n.func, "id", None)
+        for n in ast.walk(m) if isinstance(n, ast.Call)}), "the old warm-up must not come back"
+
+
 BUDGET = ROOT / "tests" / "gpu" / "_gemma_verify_budget.sh"
 
 
