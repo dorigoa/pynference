@@ -1,0 +1,94 @@
+== start 19:17:24
+== prompts exit 0 (19:17:24): chat-it:323 
+== up (19:17:49): llama-server up on 8091 
+== llama dbg exit 0 (19:17:53)
+[llama dbg] prompt_n 78 predicted_n 24
+[llama dbg] text[:120] 'Per gestire una cena per 6 persone usando solo il forno in 60 minuti, la strategia è usare **temperature'
+== 'draft candidate' lines: 117
+0.26.038.935 D spec        draft:  - seq_id 0, draft candidate   0, pos   0:   1985 (   0.561) ' una'
+0.26.038.938 D spec        draft:  - seq_id 0, draft candidate   1, pos   0: 215172 (   0.211) ' gestire'
+0.26.038.938 D spec        draft:  - seq_id 0, draft candidate   2, pos   0:    723 (   0.179) ' un'
+0.26.041.304 D spec        draft:  - seq_id 0, draft candidate   0, pos   1:  52649 (   1.000) ' cena'
+0.26.041.306 D spec        draft:  - seq_id 0, draft candidate   1, pos   1: 178078 (   0.000) ' serata'
+0.26.041.307 D spec        draft:  - seq_id 0, draft candidate   2, pos   1:  91883 (   0.000) ' cucina'
+0.26.043.659 D spec        draft:  - seq_id 0, draft candidate   0, pos   2:   1001 (   0.801) ' di'
+0.26.043.661 D spec        draft:  - seq_id 0, draft candidate   1, pos   2:    591 (   0.124) ' con'
+0.26.043.662 D spec        draft:  - seq_id 0, draft candidate   2, pos   2:    528 (   0.038) ' in'
+0.26.111.635 D spec        draft:  - seq_id 0, draft candidate   0, pos   0:    723 (   0.997) ' un'
+0.26.111.637 D spec        draft:  - seq_id 0, draft candidate   1, pos   0: 236743 (   0.001) ' '
+0.26.111.638 D spec        draft:  - seq_id 0, draft candidate   2, pos   0:   1985 (   0.001) ' una'
+0.26.114.022 D spec        draft:  - seq_id 0, draft candidate   0, pos   1: 236789 (   0.930) '''
+0.26.114.025 D spec        draft:  - seq_id 0, draft candidate   1, pos   1: 236858 (   0.058) '’'
+0.26.114.025 D spec        draft:  - seq_id 0, draft candidate   2, pos   1: 157115 (   0.005) ' forno'
+0.26.116.374 D spec        draft:  - seq_id 0, draft candidate   0, pos   2:   3509 (   1.000) 'ora'
+0.26.116.376 D spec        draft:  - seq_id 0, draft candidate   1, pos   2: 119388 (   0.000) 'unica'
+0.26.116.377 D spec        draft:  - seq_id 0, draft candidate   2, pos   2:    602 (   0.000) 'un'
+0.26.182.667 D spec        draft:  - seq_id 0, draft candidate   0, pos   0:  52649 (   1.000) ' cena'
+0.26.182.670 D spec        draft:  - seq_id 0, draft candidate   1, pos   0: 178078 (   0.000) ' serata'
+0.26.182.670 D spec        draft:  - seq_id 0, draft candidate   2, pos   0: 159100 (   0.000) 'cena'
+0.26.185.019 D spec        draft:  - seq_id 0, draft candidate   0, pos   1:   1001 (   0.872) ' di'
+0.26.185.021 D spec        draft:  - seq_id 0, draft candidate   1, pos   1:   1776 (   0.080) ' da'
+0.26.185.022 D spec        draft:  - seq_id 0, draft candidate   2, pos   1:    810 (   0.019) ' per'
+0.26.187.368 D spec        draft:  - seq_id 0, draft candidate   0, pos   2: 236743 (   0.786) ' '
+0.26.187.370 D spec        draft:  - seq_id 0, draft candidate   1, pos   2:  27278 (   0.192) ' sei'
+0.26.187.371 D spec        draft:  - seq_id 0, draft candidate   2, pos   2:   3962 (   0.017) ' six'
+0.26.253.866 D spec        draft:  - seq_id 0, draft candidate   0, pos   0:  27278 (   0.960) ' sei'
+0.26.253.869 D spec        draft:  - seq_id 0, draft candidate   1, pos   0:   3962 (   0.014) ' six'
+0.26.253.869 D spec        draft:  - seq_id 0, draft candidate   2, pos   0: 236743 (   0.012) ' '
+0.26.256.256 D spec        draft:  - seq_id 0, draft candidate   0, pos   1:  38124 (   0.999) ' persone'
+0.26.256.258 D spec        draft:  - seq_id 0, draft candidate   1, pos   1:    591 (   0.000) ' con'
+0.26.256.259 D spec        draft:  - seq_id 0, draft candidate   2, pos   1:    528 (   0.000) ' in'
+0.26.258.604 D spec        draft:  - seq_id 0, draft candidate   0, pos   2:    528 (   0.809) ' in'
+0.26.258.606 D spec        draft:  - seq_id 0, draft candidate   1, pos   2:    591 (   0.190) ' con'
+0.26.258.606 D spec        draft:  - seq_id 0, draft candidate   2, pos   2:    784 (   0.001) ' all'
+== mtpdiag exit 1 (19:18:43)
+[diag] ctx 1024, max_tokens 256, head mtp-gemma-4-31B-it-Q8_0.gguf
+[diag] n_prompt code-write:129 code-edit:464 summarize:513 chat-it:78 chat-en:74 json-extract:221
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 386, in launch_agent
+    raise ChildFailedError(
+    ...<2 lines>...
+    )
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+============================================================
+results/jobs/S33-2/mtpdiag.py FAILED
+------------------------------------------------------------
+Failures:
+[1]:
+  time      : 2026-12-02_19:18:42
+  host      : ubuntu
+  rank      : 1 (local_rank: 1)
+  exitcode  : -15 (pid: 451491)  (SIGTERM)
+  error_file: <N/A>
+  traceback : Signal 15 (SIGTERM) received by PID 451491
+------------------------------------------------------------
+Root Cause (first observed failure):
+[0]:
+  time      : 2026-12-02_19:18:42
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 451490) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+== canary gemma4 exit 0 (19:19:55)
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 1 (19:29:21)
+tests/gpu/test_moe_layer.py::test_decode_swiglu_oai_vs_cpu_reference
+  /home/alvise/pynference/tests/gpu/test_moe_layer.py:87: RuntimeWarning: overflow encountered in exp
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+1 failed, 257 passed, 7 skipped, 1 warning in 562.13s (0:09:22)
+ 19:29:21 up 1 day, 47 min,  3 users,  load average: 2.31, 2.76, 5.61
+== end 19:29:21 job_rc=1
