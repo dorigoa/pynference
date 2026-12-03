@@ -734,8 +734,34 @@ def main(argv=None) -> int:
                          " so these c(T) compare with its c(T))")
     ap.add_argument("--profile-iters", type=int, default=20,
                     help="timed rounds of each measured piece (their median)")
+    ap.add_argument("--prompts", default=None, metavar="FILE",
+                    help="JSON file with the prompts to measure, instead of the 6 golden ones"
+                         " (same shape: a `name` and exactly one of `text`/`messages`). S36"
+                         " asks for a second set: prompts that do not trigger reasoning")
     ap.add_argument("-o", "--out", default=None, help="output JSON (default $PYI_JOB_OUT)")
     args = ap.parse_args(argv)
+
+    # the prompt set, read before anything opens: a wrong file must not cost a model load.
+    # The golden file stays the default, so every arm of S29-S34 reads what it read.
+    prompts = PROMPTS
+    if args.prompts:
+        try:
+            prompts = json.loads(open(args.prompts, encoding="utf-8").read())
+        except (OSError, ValueError) as exc:
+            print(f"[spec_bench] --prompts {args.prompts}: {exc}", flush=True)
+            return 2
+        bad = []
+        for p in prompts:
+            if not isinstance(p, dict) or not p.get("name"):
+                bad.append(repr(p)[:40])
+            elif ("text" in p) == ("messages" in p):   # exactly one of the two
+                bad.append(p["name"])
+        if not prompts or bad:
+            print(f"[spec_bench] --prompts {args.prompts}: every entry needs a `name` and"
+                  f" exactly one of `text`/`messages` (bad: {bad or 'empty file'})", flush=True)
+            return 2
+        print(f"[spec_bench] prompts from {args.prompts}: "
+              f"{[p['name'] for p in prompts]}", flush=True)
 
     tp = TP()
     dev = tp.device
@@ -778,10 +804,10 @@ def main(argv=None) -> int:
         # the cycle taken apart (S34 step 1): no Session, no answer, nothing to compare
         # the text against -- just the pieces, on the path --decode selected
         name = args.profile_prompt
-        p = next((q for q in PROMPTS if name in (None, q["name"])), None)
+        p = next((q for q in prompts if name in (None, q["name"])), None)
         if p is None:
             say(f"[profile] --profile-prompt {name!r} is not one of"
-                f" {[q['name'] for q in PROMPTS]}")
+                f" {[q['name'] for q in prompts]}")
             tp.close()
             return 2
         prof = profile_model(model, tok, dev, drafter, p, args.profile_prefill,
@@ -810,7 +836,7 @@ def main(argv=None) -> int:
         return 2
 
     recs, control = [], {}
-    for p in PROMPTS:
+    for p in prompts:
         rec = bench_one(model, tok, dev, sess_off, sess_on, controller, p,
                         args.max_tokens, args.warmup, stop_ids, trace=True)
         recs.append(rec)
@@ -839,7 +865,9 @@ def main(argv=None) -> int:
             json.dump({"model": tag, "spec": args.spec, "spec_k": controller.k_max,
                        "spec_adaptive": controller.adaptive,   # k_max is a ceiling, not the k
                        "decode": args.decode, "ctx": args.ctx, "warmup": args.warmup,
-                       "max_tokens": args.max_tokens, "greedy": GREEDY, "prompts": recs,
+                       "max_tokens": args.max_tokens, "greedy": GREEDY,
+                       "prompt_set": args.prompts or "golden",   # which set these records are
+                       "prompts": recs,
                        "control": control}, f)
     code = summarize(recs, args.spec, arm, say, control)
     if tp.is_main:

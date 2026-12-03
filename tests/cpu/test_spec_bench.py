@@ -202,6 +202,61 @@ def test_a_prompt_longer_than_the_context_is_skipped_by_every_rank(bench, capsys
     assert code == 1, "nothing was measured"
 
 
+# ---- the prompt set (plan S36 step 4: prompts that do not trigger reasoning) ----
+
+def test_the_record_says_which_prompt_set_it_belonged_to(bench):
+    """S36's table puts the 6 golden prompts and a second, shorter set side by side. A JSON
+    that cannot say which set its records came from is unreadable once it leaves the window."""
+    code, doc = _run(bench)
+    assert code == 0 and doc["prompt_set"] == "golden"
+
+
+def test_another_prompt_file_replaces_the_six(bench, tmp_path, capsys):
+    """`--prompts` is the whole knob: the same two paths (off, on), the same arms, a
+    different question. Both shapes are accepted, `text` and `messages`."""
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps([
+        {"name": "count", "text": "uno due tre uno due tre uno due tre"},
+        {"name": "ask", "messages": [{"role": "user", "content": "abc abc abc abc"}]},
+    ]), encoding="utf-8")
+    code, doc = _run(bench, ["--prompts", str(other)])
+    assert code == 0
+    assert [r["name"] for r in doc["prompts"]] == ["count", "ask"]
+    assert doc["prompt_set"] == str(other)
+    assert "['count', 'ask']" in capsys.readouterr().out, \
+        "the run says out loud which set it is measuring"
+
+
+@pytest.mark.parametrize("cases", [
+    [],                                          # empty: nothing to measure, and no message
+    [{"text": "a nameless prompt"}],
+    [{"name": "both", "text": "a", "messages": [{"role": "user", "content": "a"}]}],
+    [{"name": "neither"}],
+])
+def test_a_file_that_is_not_the_prompt_shape_is_refused_before_anything_opens(
+        bench, tmp_path, monkeypatch, capsys, cases):
+    """`prompt_ids` reads `p["text"]` or `chat_prompt(p["messages"])`, so an entry without
+    exactly one of them would fail deep in the measured loop, after a 27 GB load."""
+    def no_open(path):
+        raise AssertionError("the GGUF opened with a bad --prompts file")
+
+    monkeypatch.setattr(sb, "GGUFFile", no_open)
+    path = tmp_path / "p.json"
+    for entry in cases:
+        path.write_text(json.dumps(entry), encoding="utf-8")
+        assert sb.main(["-m", "fake.gguf", "-o", str(bench), "--prompts", str(path)]) == 2
+    assert capsys.readouterr().out.count("--prompts") == len(cases)
+    assert not bench.exists()
+
+
+def test_a_missing_or_unparsable_prompt_file_is_said_not_crashed(bench, tmp_path, capsys):
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    for path in (tmp_path / "nope.json", bad):
+        assert sb.main(["-m", "fake.gguf", "-o", str(bench), "--prompts", str(path)]) == 2
+    assert capsys.readouterr().out.count("--prompts") == 2
+
+
 # ---- the adaptive arm (plan S34 step 4) ----
 
 def test_without_the_flag_the_run_is_the_pinned_arm_of_s32_and_s33(bench, capsys):
