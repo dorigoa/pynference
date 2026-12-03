@@ -6,8 +6,10 @@ of `verify`/`rollback`, the step buffers a `verify` fills, the `key_pos` table
 of `attn_verify`, and the geometry and accounting of the static speculative
 buffers. `_verify_body` is the one piece left to the GPU: it is Triton from end
 to end, and `verify` is driven with a stand-in body that records what the step
-was handed. `tests/gpu/test_qwen35_verify.py` is the parity half (the real
-model, the decode chain, C12).
+was handed. `tests/gpu/test_qwen35_rollback.py` (worker
+`tests/gpu/_qwen35_rollback_worker.py`) is the parity half: the real model, the decode
+chain, C12. Its `BLOCK` gate is `verify` judged against the `decode` it replaces, its
+`STEP` gate is `rollback` judged against the step it replaces.
 
 TRITON_INTERPRET is set before the imports (S20 lesson: pytest collects
 alphabetically, so any file that can import Triton transitively enables the
