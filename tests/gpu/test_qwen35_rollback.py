@@ -1,11 +1,12 @@
 """S35 step 3: `Qwen35.verify` + `rollback` with the real Qwen3.8-27B weights, on the two
 GPUs (tensor-parallel: a worker under torchrun, like tests/gpu/test_gemma_verify.py).
 
-`QWEN_VERIFY_LEVEL` picks the battery the worker runs: `full` (lengths 100 and 1000, 8
-verify+rollback rounds each with T = 2/4/8 and a random acceptance point; the first step
-after the rollback against the `decode` it replaces, C12; the states and the conv histories
-against the decode chain; the hidden KV rows poisoned; the cost of `verify` and `rollback`)
-is what the job runs on its own, `short` (one length, 3 rounds) keeps the whole
+`QWEN_VERIFY_LEVEL` picks the battery the worker runs: `full` (the card's four lengths, 5 /
+100 / 1000 / 3000 tokens, 8 verify+rollback rounds each with T = 2/4/8 and a random
+acceptance point; the first step after the rollback against the `decode` it replaces, C12;
+the states and the conv histories against the decode chain; the hidden KV rows poisoned; the
+32 free steps of both paths after the rounds; the cost of `verify` and `rollback`) is what
+the job runs on its own, `short` (one length, 3 rounds, no timings) keeps the whole
 `pytest tests/gpu` suite cheap. The job exports `QWEN_VERIFY_LEVEL=short` for the suite.
 
 Run only inside a GPU job (2.4); skipped when the GPUs or the GGUF are missing.

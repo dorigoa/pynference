@@ -1,4 +1,4 @@
-"""S35 step 3 worker: `Qwen35.verify` + `rollback` with the real Qwen3.8-27B weights, on
+"""S35 steps 3-4 worker: `Qwen35.verify` + `rollback` with the real Qwen3.8-27B weights, on
 the two GPUs (TP, under torchrun). Launched by tests/gpu/test_qwen35_rollback.py.
 
 The card's question is whether the model is **indistinguishable** from one that only ever
@@ -25,12 +25,26 @@ one and the same starting state, three readings deep:
 * `BLOCK` -- the block itself: row k-1 of `verify`'s logits against the k-th `decode` of the
   reference chain. Same state, no rollback in the middle, so it tells `verify` apart from
   `rollback` when one of them is red.
+* `TEXT` -- the card's 32 steps: from the state the rounds of a length leave, one
+  `verify` + `rollback(pos0+k)` and then 32 greedy steps of the model's own making (arm A),
+  against that same state rewound, walked token by token, and the same 32 steps (arm B).
+  C12 clause 2 gates it: the two greedy sequences may not part, and where they do the clean
+  path must have been at a near tie. `drift` (largest |delta| over the compared steps) is
+  printed and does **not** gate -- S31 measured what these models do to one fp16 ulp of a K
+  row over 32 steps (|d| 0.29 on Gemma, token identical), and clause 1 is gated where the two
+  paths still share their state, in `STEP`. Two arms per length: `k = 1` (the widest
+  `rollback`: `T-1` hidden rows) and `k = T` (a block accepted whole, the commit path).
 
 The two paths start from the identical state because `Snap` copies every DeltaNet state,
 every conv history and the KV rows the `verify` is about to write, and puts them back
 (`models/qwen35.py::_capture` uses the same trick to undo a graph warm-up that corrupts
 in-place buffers). No second model, no re-prefill: the round ends on the reference chain,
 so the context keeps walking real text and the next round starts from a legitimate state.
+That is also how the card's "un modello nuovo" is read here, in `TEXT` as in the rounds: the
+clean path is the same weights and the same state with the kept prefix fed token by token,
+which starts *bit*-identically (a second `load_model` costs another 15,25 GB per rank -- see
+`free_gib` -- on a device that has 15,43 free, to compare two states that were never
+identical to begin with), and it is the reading S31 used for Gemma for the same reason.
 
 Every decision (block, k, T) comes from a seeded `random.Random` and every gate from the
 `all_gather`ed logits, so the two ranks cannot diverge (3.4 rule 1). The per-rank numbers
@@ -38,8 +52,9 @@ Every decision (block, k, T) comes from a seeded `random.Random` and every gate 
 that fails signs itself with `print` rather than `say`: S31-12 is the case where rank 0
 printed `ALL OK` while a silent rank 1 exited 1.
 
-QWEN_VERIFY_LEVEL=short (one length, 3 rounds) is what the whole `pytest tests/gpu` suite
-runs; the job runs `full` first. QWEN_VERIFY_LENGTHS="1000" runs only those lengths.
+QWEN_VERIFY_LEVEL=short (one length, 3 rounds, no timings) is what the whole
+`pytest tests/gpu` suite runs; the job runs `full` first (the four prompt lengths of the
+card, 5 / 100 / 1000 / 3000 tokens). QWEN_VERIFY_LENGTHS="1000 3000" runs only those lengths.
 
 `arm` re-arms a `faulthandler` watchdog per phase (S31-6: a collective that never returned
 sat silent for 24 minutes and the window ended with nothing in the log), the prewarm takes
@@ -70,7 +85,7 @@ from pynference.tokenizer import chat_prompt, load_tokenizer  # noqa: E402
 
 MODEL = os.environ.get("QWEN_GGUF", "/nvme/gguf/qwen3.8/Qwen3.8-27B-Q8_0.gguf")
 LEVEL = os.environ.get("QWEN_VERIFY_LEVEL", "full")
-FULL_LENGTHS = [100, 1000]          # 3000 and the 32-step free run are step 4's
+FULL_LENGTHS = [5, 100, 1000, 3000]     # the four prompt lengths of the card (step 4)
 
 
 def lengths_from_env(default):
@@ -94,6 +109,7 @@ STATE_REL_LIM = 5e-3
 HIST_REL_LIM = 5e-3
 POISON_LIM = 1e-6                   # hidden rows read or not: identical, or not at all
 POISON = 300.0                      # a value no KV row of real text holds (in fp16 range)
+CHECK = 32                          # free steps compared after the rounds (C12: 32 passi)
 LOAD_WATCHDOG = 900
 PHASE_WATCHDOG = 300 if LEVEL == "short" else 600
 PROMPTS = json.loads(open(os.path.join(ROOT, "tests", "golden",
@@ -159,6 +175,25 @@ def gap(a, b):
     a state that belongs to another token."""
     d = (a - b).abs()
     return float(d.max()), float(d.norm() / (b.norm() + 1e-30))
+
+
+def first_diff(a, b):
+    """Index of the first entry where two token sequences part (`a` is the speculative run,
+    `b` the clean one): the two paths share the context of every step up to and including
+    that index, and of no later one -- so that is where comparing them stops making sense."""
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x != y:
+            return i
+    return min(len(a), len(b))
+
+
+def token_gate(rows):
+    """C12 clause 2 over the compared steps of a run: `rows` is the per-step
+    (same greedy token, gap top1-top2 of the clean path). The greedy sequence must not part;
+    a step where it does is only excused at a near tie of the clean path. Returns
+    (ok, the steps where it parted -- all of them, so a report can say where)."""
+    out = [i for i, (same, gp) in enumerate(rows) if not same]
+    return all(rows[i][1] < GAPLIM for i in out), out
 
 
 class Snap:
@@ -323,6 +358,87 @@ def battery(model, snap, stream, length, off, sample, say):
     return bad == 0
 
 
+# ---------------------------------------------------------------- the 32 steps after it
+def steps(model, start, n=CHECK):
+    """`n` greedy fused-decode steps from the current state, fed by the model's own argmax:
+    (the logits of every step, the tokens fed -- `start` first, then the greedy token of each
+    step). The logits come back to the host: 32 rows of a 248320-word head is 32 MB of pure
+    reading, and they feed the gate, not the model. `clone` because `decode` hands out a
+    reused buffer."""
+    lg, fed, t = [], [], start
+    for _ in range(n):
+        out = model.decode(t).float().cpu().clone()
+        lg.append(out)
+        fed.append(t)
+        t = int(out.argmax())
+    fed.append(t)
+    return lg, fed
+
+
+def free_run(model, snap, stream, length, T, k, say, n=CHECK):
+    """`TEXT`: the card's 32 steps against a model that only ever got the kept prefix.
+
+    It runs where the rounds of `length` left the model, so the context is real text walked
+    by real `decode`s and the live state has already been through `rollback` several times --
+    which is what a round cannot show: a round compares *one* step, and here the difference
+    between the two paths is left to walk for 32 steps of its own accord.
+
+    Arm A verifies a block, keeps `k` of it, and runs on. Arm B rewinds to the same `Snap`,
+    feeds the kept tokens one at a time, and runs on from there. `n_past`, the delta states
+    and the conv histories are then the same on both paths, and the only thing that can
+    differ is **how** the rows they kept were written (the `verify` kernel or the `decode`
+    one) and which history `rollback` had to rebuild: the thing under test. The runs are
+    compared up to the first token they feed differently (clause 2, `token_gate`); `drift` is
+    the largest |delta| over those steps, printed and not gated, because over 32 self-fed
+    steps it measures how much the model amplifies one rounded bit (module docstring) while
+    clause 1 is gated at the step where the paths still share their state, in `STEP`.
+
+    The `restore` that ends the run rewinds the block and `n_past`, not every row the 32 steps
+    wrote beyond it: those are out of the model's sight from here on (a full cache, 3.8), and
+    the next arm starts over at `pos0` -- so a path that read one would be red, never green.
+
+    The gate needs no `all_gather` of its own, unlike the round's: `verify` and `decode` both
+    hand out the gathered head, so what every rank compares here is already the sum over the
+    world -- a shard that drifted on rank 1 moves the rows rank 0 is looking at."""
+    pos0 = model.n_past
+    if pos0 + T + n + 2 > model.max_ctx:
+        say(f"TEXT len={length} ctx={pos0} T={T} k={k} skipped: context full FAIL", flush=True)
+        return False
+    block = stream[pos0:pos0 + T]
+    assert len(block) == T, (len(block), T)         # the stream walks on with n_past
+    snap.save(model, pos0, T)
+
+    rows = model.verify(block)
+    pending = int(rows[k - 1].argmax())             # read before the next verify reuses them
+    model.rollback(pos0 + k)
+    assert model.n_past == pos0 + k, (model.n_past, pos0, k)
+    lA, fedA = steps(model, pending, n)
+
+    snap.restore(model)
+    last = None
+    for i in range(k):
+        last = model.decode(block[i])
+    lB, fedB = steps(model, int(last.argmax()), n)
+    snap.restore(model)                             # the next arm starts where the rounds left
+
+    m = min(first_diff(fedA, fedB), n - 1)          # steps that still share a context
+    curve, gate, near = [], [], 0
+    for i in range(m + 1):
+        ok, d, gp, same = c12(lA[i], lB[i])
+        curve.append(d)
+        gate.append((same, gp))
+        near += 1 if (same and gp < GAPLIM) else 0
+    tok_ok, diverges = token_gate(gate)
+    drift = max(curve) if curve else 0.0
+    if not tok_ok:
+        print(f"[qwen35] rank {model.tp.rank} TEXT FAIL len={length} ctx={pos0} T={T} k={k} "
+              f"diverges={diverges} drift={drift:.2e}", flush=True)
+    say(f"TEXT len={length} ctx={pos0} T={T} k={k} hidden={len(hidden_rows(pos0, k, T))} "
+        f"steps={m + 1}/{n} diverges={diverges or '-'} drift={drift:.2e} "
+        f"near_ties={near} {'OK' if tok_ok else 'FAIL'}", flush=True)
+    return tok_ok
+
+
 def prewarm_verify_buffers(model, tok, say):
     """One `verify` at `T = spec_max`, right after the warm-up: `parallel.TP._buf` grows its
     buffer the first time a message needs more room, and `verify` gathers T rows of a
@@ -439,6 +555,11 @@ def main():
         torch.xpu.synchronize(tp.device)
         say(f"[qwen35] len {L} start ctx={model.n_past} {time.strftime('%T')}", flush=True)
         ok = battery(model, snap, ids, L, L, sample, say) and ok
+        # the card's two edges of the rollback, over 32 steps: `k = 1` leaves T-1 hidden rows
+        # behind, `k = T` accepts the block whole (the commit path, the copy of a state)
+        for T, k in ((model.spec_max, 1), (model.spec_max, model.spec_max)):
+            arm(PHASE_WATCHDOG)
+            ok = free_run(model, snap, ids, L, T, k, say) and ok
         say(f"[qwen35] len {L} done ctx={model.n_past} {time.strftime('%T')}", flush=True)
     if LEVEL == "full":
         arm(PHASE_WATCHDOG)

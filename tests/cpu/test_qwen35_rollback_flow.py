@@ -328,6 +328,65 @@ def test_battery_walks_the_text_and_stops_on_a_full_context(fake, monkeypatch):
     assert "context full" in keep[-1]
 
 
+# ---------------------------------------------------------------- the 32 free steps
+def test_the_token_gate_forgives_only_a_near_tie():
+    # clause 2 is about the sequences: they may not part, and a step where they do is
+    # excused only if the clean path was sitting on a tie
+    assert W.first_diff([1, 2, 3], [1, 2, 4]) == 2
+    assert W.first_diff([1, 2, 3], [1, 2, 3, 4]) == 3        # one runs past the other
+    assert W.token_gate([(True, 5.0), (True, 0.9)])[0] is True       # never parts
+    assert W.token_gate([(True, 5.0), (False, 0.01)])[0] is True     # parts at a near tie
+    ok, out = W.token_gate([(True, 5.0), (False, 0.9)])              # parts on a wide gap
+    assert not ok and out == [1]
+
+
+def test_a_free_run_walks_the_text_and_leaves_nothing_behind(fake):
+    """`TEXT` on the fake is a free run over the reference chain: the fake's `verify` and
+    `decode` are the same arithmetic, so 8 self-fed greedy steps must be **identical**
+    (same tokens, `drift` exactly 0), and both arms must rewind the model to the state the
+    rounds left. A harness that compared a path to itself, or that let an arm leak into the
+    next one, is what this catches."""
+    for _ in range(9):
+        fake.decode(1000 + _)
+    snap, stream, keep = W.Snap(fake), [9000 + i for i in range(128)], []
+    for T, k in ((4, 1), (4, 4)):                                  # the card's two edges
+        assert W.free_run(fake, snap, stream, 9, T, k, _say(keep), n=8) is True
+        line = keep[-1]
+        assert line.startswith(f"TEXT len=9 ctx=9 T={T} k={k} ") and line.endswith("OK")
+        assert f"hidden={len(W.hidden_rows(9, k, T))}" in line and "steps=8/8" in line
+        assert "diverges=-" in line and "drift=0.00e+00" in line
+        assert fake.n_past == 9                                    # back where the rounds were
+    assert fake.cache[0][0][:, 9:12].abs().sum() == 0.0            # arm A's rows are not there
+
+
+def test_a_wrong_row_or_a_leak_turns_a_free_run_red(fake):
+    """Both seeded bugs of the round have to stay red when the two paths are left to walk
+    for 8 steps instead of 1 -- a bug the 32 steps could average away is not a gate."""
+    for _ in range(9):
+        fake.decode(1000 + _)
+    snap, stream, keep = W.Snap(fake), [9100 + i for i in range(128)], []
+    fake._bad_row = -1                                             # the block's state rows shift
+    assert W.free_run(fake, snap, stream, 9, 4, 2, _say(keep), n=8) is False
+    assert "FAIL" in keep[-1] and "diverges=" in keep[-1]
+    fake._bad_row = 0
+    assert W.free_run(fake, snap, stream, 9, 4, 2, _say(keep), n=8) is True
+    assert keep[-1].endswith("OK")
+    fake._leak = True                                              # attention reads past n_past
+    assert W.free_run(fake, snap, stream, 9, 4, 1, _say(keep), n=8) is False
+    assert "FAIL" in keep[-1]
+    del fake._leak
+    assert W.free_run(fake, snap, stream, 9, 4, 1, _say(keep), n=8) is True
+
+
+def test_a_free_run_stops_when_the_context_is_full(fake):
+    for _ in range(fake.max_ctx - 8):
+        fake.decode(1000 + _)
+    keep = []
+    assert W.free_run(fake, W.Snap(fake), [9200 + i for i in range(128)], 9, 4, 1,
+                      _say(keep), n=8) is False
+    assert "context full" in keep[-1] and fake.n_past == fake.max_ctx - 8
+
+
 def test_the_worker_has_an_entry_point():
     # `main` needs a GPU, so what is checkable here is that it can be launched at all
     src = open(os.path.join(ROOT, "tests", "gpu", "_qwen35_rollback_worker.py"),
