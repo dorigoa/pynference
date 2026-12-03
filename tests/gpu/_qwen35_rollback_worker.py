@@ -191,6 +191,13 @@ class Snap:
         self.pos0, self.T = pos0, T
 
     def restore(self, model):
+        #  a restore rewinds `n_past` and every state the `verify` wrote, which **is**
+        #  discarding its block, so the "waiting for rollback" mark has to go with it:
+        #  job S35-2 died here, in `timings`, where `verify` is looped with a restore
+        #  between iterations (a `rollback` cannot be looped either) and the second
+        #  warm-up call hit the guard. Inside a round nothing changes: every restore
+        #  there follows a `rollback`, which has already cleared the mark.
+        model._vmark = None
         for j, il in enumerate(self.rec):
             model.cache[il][1].copy_(self.st[j])
             model.cache[il][0].copy_(self.hi[j])
@@ -350,9 +357,11 @@ def free_gib(model, snap, say):
 
 def timings(model, snap, tok, say):
     """What `verify` and `rollback` cost, last (S31-8: a cut window loses milliseconds,
-    never the verdict). `rollback` cannot be looped (one call per `verify`), so it is the
-    difference between `verify` + `rollback` and `verify` alone; the states are put back
-    between iterations, so every width is measured on the same context."""
+    never the verdict). `verify` and `rollback` cannot be looped on their own -- one
+    `rollback` per `verify`, and the block would grow the context on every repeat -- so
+    each iteration ends on `snap.restore`, which rewinds the block *and* its mark: that
+    is what makes `rb = (verify + rollback) - verify` a difference of two loops instead
+    of a stopwatch around a single call (job S35-2 died on the missing mark clear)."""
     dev, ids = model.tp.device, prompt_ids(tok, 32)
 
     def timed(fn, n=10, warm=2):

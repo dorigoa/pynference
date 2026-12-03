@@ -140,6 +140,12 @@ def _model():
                     {il: m.cache[il][0] for il in m._rec})
 
     def verify(tokens):
+        #  the real `Qwen35.verify` refuses a second block while one is uncommitted, and the
+        #  worker's `timings` loop runs `verify` + `restore` with no `rollback` in between:
+        #  without this guard the fake would never show what job S35-2 hit (the fake's
+        #  `rollback` is the real one, so the mark it clears is checked here too)
+        if m._vmark is not None:
+            raise ValueError("the previous verify is still waiting for its rollback")
         pos0, T = m.n_past, len(tokens)
         for il in m._rec:                       # the block's chain, live states untouched
             hist, state = m.cache[il][0].clone(), m.cache[il][1].clone()
@@ -246,6 +252,32 @@ def test_snapshot_restores_everything_a_round_touches(fake):
     assert torch.equal(fake.cache[r][0], before[0]) and torch.equal(fake.cache[r][1], before[1])
     kc, vc = fake.cache[0]
     assert torch.equal(kc[:, snap.pos0:snap.pos0 + snap.T], snap.rows[0][0, :, :snap.T])
+
+
+def test_a_restored_block_leaves_nothing_waiting(fake):
+    """Job S35-2: the battery was green and the worker died in `timings`, which loops
+    `verify` + `snap.restore` (neither `verify` nor `rollback` can be looped bare). A
+    restore rewinds the states, the KV rows and `n_past`, so the block it undoes must not
+    stay marked as waiting for a `rollback` -- the guard of `verify` would refuse the next
+    iteration. A round never shows this: there every restore follows a `rollback`."""
+    for _ in range(9):
+        fake.decode(1000 + _)
+    snap = W.Snap(fake)
+    pos0 = fake.n_past
+    r = fake._rec[0]
+    snap.save(fake, pos0, 4)
+    before = [fake.cache[r][0].clone(), fake.cache[r][1].clone()]
+    for n in range(3):                                    # the `timings` loop, T = 4
+        fake.verify([7000 + i for i in range(4)])
+        assert fake.n_past == pos0 + 4 and fake._vmark == (pos0, 4)
+        with pytest.raises(ValueError, match="still waiting"):  # the guard the fix answers
+            fake.verify([7004 + i for i in range(4)])
+        snap.restore(fake)
+        assert fake.n_past == pos0 and fake._vmark is None      # a repeat is allowed
+    assert torch.equal(fake.cache[r][0], before[0])             # and it measured the same
+    assert torch.equal(fake.cache[r][1], before[1])             # state every time
+    assert W.one_round(fake, snap, [8000 + i for i in range(32)], 0, 4, 2,
+                       fake._rec, _say([]))[1] == 0            # the round still fits
 
 
 # ---------------------------------------------------------------- the gates must be able to fail
