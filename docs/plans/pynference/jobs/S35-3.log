@@ -1,0 +1,85 @@
+== start 16:49:10
+[env] torch 2.15.0+xpu xpu devices 2
+-- battery start 16:49:11 lengths='5 100 1000 3000'
+== battery exit 0 (16:51:19) -> qwen35-rollback.log
+[qwen35] ranks up, loading /nvme/gguf/qwen3.8/Qwen3.8-27B-Q8_0.gguf 16:49:13
+[qwen35] level=full lengths=[5, 100, 1000, 3000] rounds=8 T=[2, 4, 8] spec_max=8 recurrent=48/64 layers, state sample=[0, 10, 21, 32, 42, 53, 62] load=48s 16:50:02
+[qwen35] warm-up ok 16:50:09
+[qwen35] verify prewarm ok T=8 (0.1s) 16:50:09
+[mem] dev 0: libero 15.43 GB su 31.89 GB
+[mem] dev 1: libero 16.22 GB su 31.89 GB
+[mem] memory_report {"weights": 14293734400, "cache": 346882048, "scratch": 0, "spec": 612167680, "device_total": 15252784128}
+[mem] snapshot 75 MB/rank (stati, storie e righe KV del `Snap`, che e il costo del round, non del modello)
+[qwen35] len 5 start ctx=5 16:50:10
+RES len=5 rounds=8 ctx=36 blk=7.06e-05 step=9.92e-05 poison=0.00e+00 state=2.06e-06/4.2e-06 hist=1.28e-04/1.3e-05 OK
+TEXT len=5 ctx=36 T=8 k=1 hidden=6 steps=32/32 diverges=- drift=9.42e-04 near_ties=0 OK
+TEXT len=5 ctx=36 T=8 k=8 hidden=0 steps=32/32 diverges=- drift=8.75e-04 near_ties=0 OK
+[qwen35] len 5 done ctx=36 16:50:31
+[qwen35] len 100 start ctx=100 16:50:32
+RES len=100 rounds=8 ctx=130 blk=1.96e-04 step=7.06e-05 poison=0.00e+00 state=1.74e-05/8.8e-06 hist=2.92e-04/2.2e-05 OK
+TEXT len=100 ctx=130 T=8 k=1 hidden=6 steps=32/32 diverges=- drift=3.76e-04 near_ties=1 OK
+TEXT len=100 ctx=130 T=8 k=8 hidden=0 steps=32/32 diverges=- drift=4.58e-04 near_ties=1 OK
+[qwen35] len 100 done ctx=130 16:50:42
+[qwen35] len 1000 start ctx=1000 16:50:45
+RES len=1000 rounds=8 ctx=1028 blk=3.27e-04 step=2.71e-04 poison=0.00e+00 state=5.59e-06/3.1e-06 hist=1.82e-04/1.5e-05 OK
+TEXT len=1000 ctx=1028 T=8 k=1 hidden=6 steps=32/32 diverges=- drift=5.49e-04 near_ties=1 OK
+TEXT len=1000 ctx=1028 T=8 k=8 hidden=0 steps=32/32 diverges=- drift=4.22e-04 near_ties=1 OK
+[qwen35] len 1000 done ctx=1028 16:50:54
+[qwen35] len 3000 start ctx=3000 16:51:02
+RES len=3000 rounds=8 ctx=3024 blk=2.69e-04 step=7.47e-04 poison=0.00e+00 state=7.12e-06/4.7e-06 hist=2.01e-04/1.7e-05 OK
+TEXT len=3000 ctx=3024 T=8 k=1 hidden=6 steps=32/32 diverges=- drift=3.81e-04 near_ties=1 OK
+TEXT len=3000 ctx=3024 T=8 k=8 hidden=0 steps=32/32 diverges=- drift=4.44e-04 near_ties=0 OK
+[qwen35] len 3000 done ctx=3024 16:51:12
+TIME decode=46.92ms c(2)=50.12ms verify+rollback(2)=50.65ms rb=+0.53ms c(4)=50.25ms verify+rollback(4)=50.71ms rb=+0.46ms c(8)=83.77ms verify+rollback(8)=84.30ms rb=+0.53ms (host wall, sync per call)
+ALL OK
+ROUND pos0=3019 T=2 k=2 hidden=0 blk=4.10e-05 step=4.48e-05 gap=2.42e+00 same=1 poison=0.00e+00 state 9.79e-07/9.8e-07 hist 2.82e-05/2.4e-06 OK
+ROUND pos0=3022 T=4 k=1 hidden=2 blk=2.69e-04 step=8.30e-05 gap=5.38e-01 same=1 poison=0.00e+00 state 2.92e-06/2.4e-06 hist 1.01e-04/7.1e-06 OK
+RES len=3000 rounds=8 ctx=3024 blk=2.69e-04 step=7.47e-04 poison=0.00e+00 state=7.12e-06/4.7e-06 hist=2.01e-04/1.7e-05 OK
+TEXT len=3000 ctx=3024 T=8 k=1 hidden=6 steps=32/32 diverges=- drift=3.81e-04 near_ties=1 OK
+TEXT len=3000 ctx=3024 T=8 k=8 hidden=0 steps=32/32 diverges=- drift=4.44e-04 near_ties=0 OK
+[qwen35] len 3000 done ctx=3024 16:51:12
+TIME decode=46.92ms c(2)=50.12ms verify+rollback(2)=50.65ms rb=+0.53ms c(4)=50.25ms verify+rollback(4)=50.71ms rb=+0.46ms c(8)=83.77ms verify+rollback(8)=84.30ms rb=+0.53ms (host wall, sync per call)
+ALL OK
+-- missing lengths: '' (16:51:19)
+[verdict] len=5 res_ok=1/1 text_ok=2/2 k=[1, 8]
+[verdict] len=100 res_ok=1/1 text_ok=2/2 k=[1, 8]
+[verdict] len=1000 res_ok=1/1 text_ok=2/2 k=[1, 8]
+[verdict] len=3000 res_ok=1/1 text_ok=2/2 k=[1, 8]
+[verdict] TIME lines=1: TIME decode=46.92ms c(2)=50.12ms verify+rollback(2)=50.65ms rb=+0.53ms c(4)=50.25ms verify+rollback(4)=50.71ms rb=+0.46ms c(8)=83.77ms verify+rollback(8)=84.30ms rb=+0.53ms (host wall, sync per call)
+[verdict] BATTERY OK
+== battery verdict exit 0 (16:51:19)
+== regress qwen35-27b exit 0 (16:52:51)
+== regress qwen35-27b: ours --ref (fused) 16:51:19
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+== ours exit 0 (16:52:19)
+== regress qwen35-27b: ppl 16:52:19
+== ppl exit 0 (16:52:51)
+Final estimate: PPL = 1.0167 +/- 0.00624  (2040 scored tokens, 13.9s)
+chat-it: max |dp| 1.65e-05 over top-10
+chat-en: max |dp| 7.46e-05 over top-10
+code: max |dp| 3.89e-06 over top-10
+raw: max |dp| 8.13e-06 over top-10
+ppl: baseline 1.0167, now 1.0167, rel diff 0.000%
+PASS
+PASS
+== canary gemma4 exit 0 (16:54:26)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 11.7s)
+chat-it: max |dp| 0.00e+00 over top-10
+chat-en: max |dp| 0.00e+00 over top-10
+code: max |dp| 0.00e+00 over top-10
+raw: max |dp| 0.00e+00 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 1 (17:07:23)
+      E1203 16:57:38.083000 209068 .venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py:1002] failed (exitcode: 1) local_rank: 0 (pid: 209091) of binary: /home/alvise/pynference/.venv/bin/python
+=========================== short test summary info ============================
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+1 failed, 266 passed, 7 skipped, 1 warning in 776.05s (0:12:56)
+ 17:07:23 up  7:37,  3 users,  load average: 2.96, 2.26, 4.65
+total 28
+-rw-rw-r-- 1 alvise alvise  819 Dec  3 16:54 canary.log
+-rw-rw-r-- 1 alvise alvise 7961 Dec  3 17:07 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise 8483 Dec  3 16:51 qwen35-rollback.log
+-rw-rw-r-- 1 alvise alvise  822 Dec  3 16:52 regress-qwen35-27b.log
+== end 17:07:23 job_rc=1
