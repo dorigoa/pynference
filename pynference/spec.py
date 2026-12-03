@@ -538,28 +538,40 @@ class SpecController:
                 "choices": self._choices[1:]}
 
 
-def _mtp_drafter(target, draft_model):
+def _mtp_drafter(target, draft_model, warn=lambda msg: None):
     """The nextn drafter of a model that has a proposal head (S33): the target's
-    architecture alone decides which head file fits it, so both ranks ask for the same one.
+    architecture alone decides which head fits it, so both ranks ask for the same one.
 
-    The head is loaded here, from the option's path (or the default of the model's own
-    module), because `make_spec` runs on every rank with the same arguments and the ranks
-    must end up with the same drafter (3.4). The head is a `Gemma4MTP`-like object reading
-    the target's cache; the target is already loaded — `make_spec` is called right after
-    `load_model`, which is what the head needs it for."""
+    The head is loaded here, because `make_spec` runs on every rank with the same
+    arguments and the ranks must end up with the same drafter (3.4). The head is a
+    `Gemma4MTP`-like object; the target is already loaded — `make_spec` is called right
+    after `load_model`, which is what the head needs it for. Where the head lives is the
+    model's own module's business:
+
+    - `gemma4`: a separate `gemma4-assistant` GGUF — the option's path, or the default of
+      the module (S33);
+    - `qwen35`: `blk.{n_layer}` of the model file itself, so there is no file to name and
+      `--spec-draft-model` has nothing to point at — said so, not obeyed (S36, plan 3.8).
+    """
     arch = getattr(getattr(target, "g", None), "arch", None)
+    if arch == "qwen35":
+        from .models.qwen35_mtp import load_head      # after the target, on every rank
+        if draft_model is not None and str(draft_model).strip():
+            warn("Qwen3.8 ships its MTP block inside the model file: "
+                 "--spec-draft-model is ignored")
+        return MTPDrafter(load_head(target))          # head.target/.tp drive the wrapping
     if arch != "gemma4":
         raise ValueError(f"--spec mtp has no nextn head for a {arch!r} target yet "
-                         f"(gemma4 is the only one so far, plan S33)")
-    from .models.gemma4_mtp import load_head        # after the target, on every rank
+                         f"(gemma4 and qwen35 are the only ones so far, plans S33/S36)")
+    from .models.gemma4_mtp import load_head          # after the target, on every rank
     return MTPDrafter(load_head(draft_model, target), target)
 
 
 SPEC_KINDS = ("off", "ngram", "mtp")
 # the drafters a `--spec` option can ask for: `off` is the token-at-a-time loop the
 # engine ran before speculation existed, `ngram` the drafter of S32 step 2, `mtp` the
-# nextn head a model ships beside itself (S33 step 4), which needs the target's
-# `--spec-draft-model` file (or its own default).
+# nextn head a model ships beside itself (S33 step 4) — a separate file for gemma4
+# (`--spec-draft-model`, or the module's default), the model file itself for qwen35 (S36).
 
 
 def make_spec(kind: str, k: int, model, warn=lambda msg: None, draft_model=None,
@@ -605,5 +617,5 @@ def make_spec(kind: str, k: int, model, warn=lambda msg: None, draft_model=None,
         warn(f"--spec-k {int(k)} proposes nothing: continuing without speculation")
         return None, None
     if kind == "mtp":
-        return _mtp_drafter(model, draft_model), SpecController(k, "mtp", adaptive)
+        return _mtp_drafter(model, draft_model, warn), SpecController(k, "mtp", adaptive)
     return NGramDrafter(), SpecController(k, "ngram", adaptive)

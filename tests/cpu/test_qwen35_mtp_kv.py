@@ -26,7 +26,7 @@ import test_qwen35_mtp_step as step_ref  # noqa: E402  (sys.path comes from pyte
 
 from pynference.models.qwen35 import Qwen35, Qwen35Config
 from pynference.models.qwen35_mtp import Qwen35MTP
-from pynference.spec import MTPDrafter
+from pynference.spec import MTPDrafter, SpecController, make_spec
 
 CFG = step_ref.CFG
 PROMPT = [3, 17, 5, 22, 9, 12, 11]          # ids below n_vocab, prefilled in three pieces
@@ -457,3 +457,40 @@ def test_the_speculative_loop_keeps_the_cache_the_contexts_length():
     for ctx, pos in cycles.items():
         assert pos == list(range(ctx, ctx + len(pos))), \
             "a proposal is made where the context ends, one position further than the last"
+
+
+# ---- the mount: what `--spec mtp` builds on this family (step 3) ----
+def test_make_spec_mounts_the_block_of_the_model_itself():
+    """The option's path to everything above: `make_spec` sees the `arch`, opens **no**
+    file, builds the production `load_head` against the loaded target, wraps it in an
+    `MTPDrafter` that knows it has a cache of its own, and hands the pair to a `mtp`
+    controller priced for it. Everything else in this file assumed that mount; here it
+    is what is tested, on the same synthetic target."""
+    g = step_ref.FakeGGUF(step_ref.weights(5))
+    target = SpecTarget(g, Qwen35Config(**CFG))
+    notes: list[str] = []
+    drafter, controller = make_spec("mtp", 3, target, notes.append)
+    assert notes == [], "qwen35 has a head: nothing to warn about"
+    assert isinstance(controller, SpecController)
+    assert controller.k_max == 3 and controller.drafter == "mtp"
+    assert isinstance(drafter, MTPDrafter) and drafter.own, "the drafter knows about the KV"
+    assert isinstance(drafter.head, Qwen35MTP) and drafter.head.il == CFG["n_layer"]
+    assert drafter.model is target and drafter.tp is target.tp
+    assert target.hidden_hook == drafter._on_hidden, "the hook is the mount's only nerve"
+    target.forward(list(PROMPT), chunk=3)
+    drafter.begin(list(PROMPT))
+    ids = drafter.draft(list(PROMPT) + [target.logits_for(list(PROMPT)).argmax().item()], 3)
+    assert len(ids) == 3 and all(0 <= i < CFG["n_vocab"] for i in ids)
+    # the pending token is not context yet: the target still sits at the prompt's end,
+    # while the block has written one row per step, each one position further (3.8)
+    assert target.n_past == len(PROMPT) and drafter.head.n_kv == target.n_past + 3
+
+
+def test_make_spec_on_qwen_warns_that_the_draft_model_option_names_nothing():
+    """The option exists and the user typed it: honest noise, then the in-file block."""
+    g = step_ref.FakeGGUF(step_ref.weights(5))
+    target = SpecTarget(g, Qwen35Config(**CFG))
+    notes: list[str] = []
+    drafter, _ = make_spec("mtp", 3, target, notes.append, "/some/other.gguf")
+    assert isinstance(drafter.head, Qwen35MTP)
+    assert len(notes) == 1 and "--spec-draft-model" in notes[0]

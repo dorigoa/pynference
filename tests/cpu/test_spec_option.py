@@ -228,6 +228,8 @@ def test_mtp_on_a_model_that_cannot_verify_a_block_never_opens_a_file(model, hea
 def test_mtp_on_a_kind_that_has_no_head_says_which_arch_it_knows():
     with pytest.raises(ValueError, match="gemma4"):
         make_spec("mtp", 3, FakeModel())          # FakeModel came from no GGUF
+    with pytest.raises(ValueError, match="qwen35"):
+        make_spec("mtp", 3, FakeModel())          # the error names both heads that exist
 
 
 def test_a_draft_model_for_another_kind_is_said_so():
@@ -238,6 +240,59 @@ def test_a_draft_model_for_another_kind_is_said_so():
     notes = []
     assert make_spec("off", 3, FakeModel(), notes.append, "mtp.gguf") == (None, None)
     assert len(notes) == 1 and "--spec-draft-model" in notes[0]
+
+
+# ---- --spec mtp on qwen35: the head is the model's own block, no file (S36 step 3) ----
+
+class _Qwen:
+    """The shape of a loaded Qwen3.8 target `make_spec` looks at: like `_Gemma`, and the
+    `arch` is all that tells the two families apart here."""
+    spec_max = 8
+
+    class g:
+        arch = "qwen35"
+
+
+@pytest.fixture
+def qwen_heads(monkeypatch):
+    """A stand-in for `qwen35_mtp.load_head(target, tp)` (note the order: the head is
+    built *from* the target, there is no path in front of it). Records what each rank
+    asked for; the head it hands back looks like the production one, own cache included."""
+    from pynference.models import qwen35_mtp
+
+    calls: list[tuple] = []
+
+    class _Head:
+        own_kv = True
+
+    def fake(target, tp=None):
+        calls.append((target, tp))
+        head = _Head()
+        head.target, head.tp = target, "tp"
+        return head
+
+    monkeypatch.setattr(qwen35_mtp, "load_head", fake)
+    return calls
+
+
+def test_mtp_on_qwen_builds_the_head_from_the_model_itself(qwen_heads):
+    model = _Qwen()
+    drafter, controller = make_spec("mtp", 3, model)
+    assert isinstance(drafter, MTPDrafter) and drafter.model is model
+    assert drafter.own, "the block attends a cache of its own: positions advance in a cycle"
+    assert isinstance(controller, SpecController) and controller.drafter == "mtp"
+    assert qwen_heads == [(model, None)], "just the target: there is no head file to open"
+
+
+def test_mtp_on_qwen_says_the_draft_model_option_there_does_nothing(qwen_heads):
+    model, notes = _Qwen(), []
+    drafter, _ = make_spec("mtp", 3, model, notes.append, "mtp.gguf")
+    assert isinstance(drafter, MTPDrafter)
+    assert len(notes) == 1 and "--spec-draft-model" in notes[0]
+    assert qwen_heads == [(model, None)], "warned, not obeyed: the block is in the model"
+    notes = []
+    make_spec("mtp", 3, model, notes.append, "  ")
+    assert notes == [] and len(qwen_heads) == 2, "blank is not a file anyone named"
 
 
 def test_the_default_head_file_is_the_one_of_plan_3_1():
