@@ -1,0 +1,36 @@
+== start 22:18:52 (deadline 00:06:52)
+[env] torch 2.15.0+xpu xpu devices 2
+-- cpu gate start 22:18:54
+== cpu gate exit 1 (22:19:16)
+=========================== short test summary info ============================
+FAILED tests/cpu/test_qwen35_mtp_kv.py::test_the_rewrite_of_a_cycle_survives_a_buffer_born_in_inference_mode
+1 failed, 382 passed, 53 skipped in 20.64s
+!! suite CPU rossa: niente bracci GPU (un rosso qui rende falsa ogni misura)
+.......sssssssssss....................................................ss [  6%]
+sss..................................................................... [ 13%]
+.....................................................................sss [ 19%]
+ss........................ssssssssssssssssssssssssssssssss.............. [ 26%]
+........................................................................ [ 32%]
+........................................................................ [ 39%]
+...F
+=================================== FAILURES ===================================
+_____ test_the_rewrite_of_a_cycle_survives_a_buffer_born_in_inference_mode _____
+tests/cpu/test_qwen35_mtp_kv.py:375: in test_the_rewrite_of_a_cycle_survives_a_buffer_born_in_inference_mode
+    draft = d.draft(list(target.ctx) + [pending], 3)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+pynference/spec.py:293: in draft
+    logit, h = self.head.step(tok, h, pos + i if self.own else pos)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.13/site-packages/torch/utils/_contextlib.py:158: in inference_mode
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+pynference/models/qwen35_mtp.py:266: in step
+    cur = inpSA + self.tp.all_reduce(
+tests/cpu/test_qwen35_mtp_kv.py:68: in all_reduce
+    b.copy_(t.reshape(-1))
+E   RuntimeError: The size of tensor a (1048576) must match the size of tensor b (16) at non-singleton dimension 0
+=========================== short test summary info ============================
+FAILED tests/cpu/test_qwen35_mtp_kv.py::test_the_rewrite_of_a_cycle_survives_a_buffer_born_in_inference_mode
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 382 passed, 53 skipped in 20.64s
+== end 22:19:16 job_rc=1

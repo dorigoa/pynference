@@ -45,7 +45,9 @@ class BroadTP(step_ref.FakeTP):
 class BufTP(BroadTP):
     """`BroadTP` with the real `TP`'s persistent buffers (`parallel.TP._buf`: one
     `torch.empty` per `(purpose, dtype)`, kept alive so oneCCL's registrations and the
-    graph addresses never move, and every collective copies through it).
+    graph addresses never move, and every collective copies through a **slice** of it,
+    `b[:numel]` -- the buffers are allocated in megabyte units and grow only, so the
+    copy always addresses a prefix).
 
     That copy is what job S36-1 tripped on: a buffer first touched inside
     `torch.inference_mode()` -- which is where a target's forward, `verify` and `step`
@@ -61,7 +63,7 @@ class BufTP(BroadTP):
         b = self.buffers.get((key, dtype))
         if b is None or b.numel() < numel:
             b = self.buffers[(key, dtype)] = torch.empty(max(numel, 1 << 20), dtype=dtype)
-        return b
+        return b[:numel]                      # parallel.py:80: the collective sees a prefix
 
     def all_reduce(self, t):
         b = self._buf("ar", t.numel(), t.dtype)
@@ -96,6 +98,15 @@ class SpecTarget(step_ref.FakeTarget):
         self.verify_sizes: list[int] = []
         self.rollbacks: list[int] = []
         self._before_verify: int | None = None
+
+    def embed_tokens(self, ids):
+        """The head's embedding path, through the collective: the real
+        `Qwen35.embed_tokens` (qwen35.py:410-414) sums the vocab-split rows of the ranks
+        with `tp.all_reduce`, and that collective -- not the arithmetic -- is what
+        S36-1's `accept` died on, so a fake that hands the rows straight back would let
+        `fill` lose its decorator unnoticed. Identity here (`FakeTP`) and in `BufTP`,
+        which only copies through its buffer, so no number changes."""
+        return self.tp.all_reduce(step_ref.FakeTarget.embed_tokens(self, ids))
 
     @staticmethod
     def hidden_row(token: int, pos: int, n_embd: int) -> torch.Tensor:
@@ -368,6 +379,9 @@ def test_the_rewrite_of_a_cycle_survives_a_buffer_born_in_inference_mode():
     assertion on the buffer is what pins the precondition -- a buffer born outside
     inference mode would make the test pass for the wrong reason."""
     head, target, ref, cfg, d, prompt = setup(tp=BufTP())
+    target.tp.buffers.clear()               # the prefill above is scaffolding: in the real
+                                            # Session every path of the target is decorated,
+                                            # so the first buffer of a run is created there
     with torch.inference_mode():            # the decorated paths of the real model
         target.forward(prompt, chunk=3)     # the hook fills the cache: the buffer is born here
         d.begin(list(target.ctx))
@@ -378,7 +392,9 @@ def test_the_rewrite_of_a_cycle_survives_a_buffer_born_in_inference_mode():
         target.rollback(len(tokens))
     buf = target.tp.buffers[("ar", torch.float32)]
     assert torch.is_inference(buf), "the buffer has to be the inference one the target made"
-    assert not torch.is_grad_enabled(), "outside the block we are back in grad mode"
+    # Grad is on by default, and `inference_mode` switches it off: seeing it back on is what
+    # says the block is behind us and `accept` runs where the real `Session` runs it.
+    assert torch.is_grad_enabled(), "outside the block we are back in grad mode"
 
     d.accept(tokens)                        # the call that is not in inference mode
     assert head.n_kv == len(tokens) == target.n_past and d.desync == 0

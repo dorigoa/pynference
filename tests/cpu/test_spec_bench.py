@@ -367,7 +367,8 @@ def test_the_watchdog_dumps_the_stacks_of_a_run_that_stopped(capfd):
         sb.WHERE.update(prompt="hang", phase="on run", t0=now, tphase=now)
         stop = sb._watch(lambda *a, **k: print(*a, **k), FakeModel(), None, None, 0.02)
         time.sleep(0.25)
-        err, out = capfd.readouterr().err, capfd.readouterr().out
+        cap = capfd.readouterr()              # one read: a second `readouterr` would answer
+        err, out = cap.err, cap.out           # empty, having drained the capture already
         stop.set()
     finally:
         sb.WHERE.clear()
@@ -391,7 +392,8 @@ def test_the_watchdog_reports_a_run_that_is_still_moving(capfd):
             m.n_past += 1                    # a context growing one token at a time
             sb._mark("slow", f"on run {i}")  # and a phase that is not the same as before
         time.sleep(0.06)
-        err, out = capfd.readouterr().err, capfd.readouterr().out
+        cap = capfd.readouterr()              # one read, as above
+        err, out = cap.err, cap.out
         stop.set()
     finally:
         sb.WHERE.clear()
