@@ -159,11 +159,58 @@ def qkv_parity_runs(n_key_heads: int, n_value_heads: int, s: int, world: int, ra
     return qkv, value_runs, ids, [(int(j), 1) for j in ids]
 
 
+def conv_history_rows(keep: int, rows: int) -> tuple[int, int]:
+    """Where the rows of a rolled-back conv history come from (S35 step 3).
+
+    `rollback` keeps the first `keep` tokens of a verified block, so the new
+    history is `cat(old, raw[:keep])[-rows:]`: `rows - keep` of its rows (never
+    a negative number) are the tail of the old history, starting at
+    `old[keep]`, and the rest are the last rows of the block's raw conv inputs,
+    starting at `raw[max(0, keep - rows)]`. Returns `(n_old, raw_start)`;
+    `conv_rebuild` is the copy, `tests/cpu/test_qwen35_verify.py` the table."""
+    assert keep >= 1 and rows >= 1
+    n_old = max(0, rows - keep)
+    return n_old, keep - (rows - n_old)
+
+
+def conv_rebuild(keep: int, old: torch.Tensor, raw: torch.Tensor, out: torch.Tensor,
+                 tmp: torch.Tensor | None = None) -> None:
+    """The conv history after a `verify` keeps its first `keep` rows, in place.
+
+    `old`/`out` [K-1, C] (rows oldest first, the layout of `deltanet.verify`'s
+    `conv_state`), `raw` [T, C] the raw qkv rows the block fed the convolution
+    (`verify` leaves the live history alone, so `rollback` rebuilds it from
+    what the model kept, 3.8). `out` may be `old` -- a history is live storage
+    that a captured step points at -- and then the copy goes through `tmp`
+    (given by the model, one per step: no allocation inside a capturable
+    path)."""
+    k1 = old.shape[0]
+    assert 1 <= keep <= raw.shape[0], (keep, raw.shape)
+    n_old, r0 = conv_history_rows(keep, k1)
+    dst = out if out is not old else (tmp if tmp is not None else torch.empty_like(old))
+    if n_old:
+        dst[:n_old].copy_(old[keep:])
+    dst[n_old:].copy_(raw[r0:keep])
+    if dst is not out:
+        out.copy_(dst)
+
+
 class _Layer:
     pass
 
 
 class Qwen35:
+    # C11 (S35): the model verifies a speculative block of 2..spec_max tokens and
+    # can roll it back. `hidden_hook` is declared here and called by S36 (the MTP
+    # drafter is its only user); `last_hidden` is written by `_decode_body` and by
+    # `_verify_body`, and `_vmark` is the "a verify is waiting to be rolled back"
+    # flag. The buffers behind them are allocated by the first `verify`, not here:
+    # with the speculative path off the model's footprint must not change (3.4).
+    spec_max = 8
+    hidden_hook = None
+    last_hidden = None
+    _vmark = None
+
     def __init__(self, g: GGUFFile, tp: TP, max_ctx: int = 8192, kv_dtype=torch.float16):
         self.g, self.tp, self.cfg = g, tp, Qwen35Config.from_gguf(g)
         self.max_ctx, self.kv_dtype = max_ctx, kv_dtype
@@ -536,6 +583,7 @@ class Qwen35:
             d = tp.all_reduce(L.ffn_down(K.silu_mul_gu(L.gate_up(h))))
             w_next = self.layers[il + 1].attn_norm if il + 1 < c.n_layer else self.output_norm
             x, h = K.res_norm(x, d, w_next, eps)
+        self.last_hidden = h        # C11: [1, D] after the final norm (static with a graph)
         return tp.all_gather(self.lm_head(h))
 
     @torch.inference_mode()
@@ -582,9 +630,208 @@ class Qwen35:
             e[0].copy_(cs)
             e[1].copy_(st)
 
+    # ---- verify (2 <= T <= spec_max) and rollback (C11, S35) ----
+    def _init_verify(self) -> None:
+        """The static buffers of `verify`, taken on the first one (3.4: with the
+        speculative path off nothing about the model changes, its memory included).
+
+        The heart is one `[spec_max, n_value_l, S, S]` float32 buffer per recurrent
+        layer: a delta state cannot be rewound, so `deltanet.verify` writes the
+        state after **every** token of the block and `rollback` copies the one the
+        kept prefix ends on into the live state (3.8). Next to it
+        `[spec_max, _qkv_l]` keeps the block's raw conv inputs, from which
+        `rollback` rebuilds the conv history (`conv_rebuild`). Both are static
+        because a captured step records their addresses (C11).
+
+        The attention side needs no saved rows: qwen35's caches are **full**, not
+        a ring (3.7), so `kv_key_pos` reports every slot at or past `n_past` as
+        empty and a rejected row is neither read later nor in need of a restore."""
+        if getattr(self, "_vbuf", None) is not None:
+            return
+        c, dev, T = self.cfg, self.tp.device, self.spec_max
+        pin = torch.xpu.is_available()        # pin_memory() raises with no device (S22)
+        self._vhost = torch.zeros(1 + T, dtype=torch.long)
+        self._v32host = torch.zeros(1, dtype=torch.int32)
+        if pin:
+            self._vhost, self._v32host = self._vhost.pin_memory(), self._v32host.pin_memory()
+        self._vbuf = torch.zeros(1 + T, dtype=torch.long, device=dev)     # pos0, the T tokens
+        self._varange = torch.arange(T, device=dev)
+        # one int32 for `pos0`, also the `n_len` `attn_verify` scans: a verified
+        # block stays inside max_ctx, so pos0 < max_ctx and clamping is identity
+        self._v32 = torch.zeros(1, dtype=torch.int32, device=dev)
+        self._vkey = torch.zeros(self.max_ctx, dtype=torch.int32, device=dev)
+        self._vkj = torch.arange(self.max_ctx, dtype=torch.int32, device=dev)
+        self._vws: dict = {}                                             # (T, nsp, D) -> attn_verify work
+        self._vhist = torch.zeros(c.conv_kernel - 1, self._qkv_l, dtype=torch.float32, device=dev)
+        self._vstates, self._vraw, self._vnew_k, self._vnew_v = [], [], [], []
+        for L in self.layers:
+            if L.is_attn:
+                self._vstates.append(None)
+                self._vraw.append(None)
+                # the rows the write would put in the cache, in cache dtype: `decode`
+                # reads back the fp16 cache, so `verify` must score the same fp16 rows
+                self._vnew_k.append(torch.zeros(T, self.n_kv_l, c.head_dim,
+                                                dtype=self.kv_dtype, device=dev))
+                self._vnew_v.append(torch.zeros(T, self.n_kv_l, c.head_dim,
+                                                dtype=self.kv_dtype, device=dev))
+            else:
+                self._vstates.append(torch.zeros(T, self.n_value_l, c.ssm_state, c.ssm_state,
+                                                 dtype=torch.float32, device=dev))
+                self._vraw.append(torch.zeros(T, self._qkv_l, dtype=torch.float32, device=dev))
+                self._vnew_k.append(None)
+                self._vnew_v.append(None)
+        self._spec_bytes = sum(t.numel() * t.element_size()
+                               for t in self._vstates + self._vraw + self._vnew_k + self._vnew_v
+                               if t is not None)
+        self._spec_bytes += self._vhist.numel() * self._vhist.element_size()
+
+    def _fill_vtables(self) -> None:
+        """The `key_pos` table from the `pos0` sitting in `_v32`: `kv_key_pos`'s
+        full-cache branch (slot j is position j, `-1` once the context ends), read
+        from a device tensor and written in place, so a captured step rebuilds it
+        at every replay (3.4: nothing inside a graph may read the host)."""
+        pos0 = self._v32[0:1]
+        self._vkey.copy_(self._vkj).masked_fill_(self._vkj >= pos0, -1)
+
+    def _verify_body(self) -> torch.Tensor:
+        """One pass over the T rows in `_vbuf` (C11): `_decode_body`'s fused chain
+        widened to T rows with `QLinear.gemm` (one weight read for the whole
+        block, S29), `attn_verify` (S31) against the read-only KV cache plus the
+        new rows in a side buffer, and `deltanet.verify` (S35 step 1) writing the
+        state of every token into the layer's static buffer.
+
+        Nothing here is new maths: projections, gate folding, the raw V cache and
+        the `res_norm` residual chain are the decode ones, and `norm_gated` the
+        prefill one (a torch per-head RMSNorm, no decode-only fused twin). The
+        cache is written after attention, and `n_past` is advanced by `verify`,
+        not here, so the pass reads and writes the same state `_decode_body`
+        would."""
+        from .. import deltanet, kernels as K   # Triton at call time: module header note
+        c, tp, eps = self.cfg, self.tp, self.cfg.eps
+        S, Hv = c.ssm_state, self.n_value_l
+        Hq, Hkv, D = self.n_head_l, self.n_kv_l, c.head_dim
+        T = self._vT
+        self._fill_vtables()
+        pos0 = self._v32[0:1]
+        pos = self._vbuf[0] + self._varange[:T]            # row i sits at pos0 + i
+        x = self.embed_tokens(self._vbuf[1:1 + T])
+        h = K.rms_norm(x, self.layers[0].attn_norm, eps)
+        ws = self._vws.get((T, self._nsp_full, D))
+        if ws is None:                                    # static from here on (C11)
+            n = T * Hq * self._nsp_full
+            self._vws[(T, self._nsp_full, D)] = ws = (torch.empty(n, device=tp.device),
+                                                      torch.empty(n, device=tp.device),
+                                                      torch.empty(n * D, device=tp.device))
+        for il, L in enumerate(self.layers):
+            if L.is_attn:
+                kc, vc = self.cache[il]
+                qg = L.q.gemm(h)                                   # [T, Hq*2D], q|gate interleaved
+                q = K.norm_rope(qg.view(T, Hq, 2 * D)[..., :D], L.q_norm_dec, eps,
+                                self.cos, self.sin, pos)           # [T, Hq, D], scale folded in
+                kn, vn = self._vnew_k[il][:T], self._vnew_v[il][:T]
+                K.norm_rope(L.k.gemm(h).view(T, Hkv, D), L.k_norm, eps,
+                            self.cos, self.sin, pos, out=kn)
+                vn.copy_(L.v.gemm(h).view(T, Hkv, D))              # V is cached raw (S21)
+                a = K.attn_verify(q, kc, vc, kn, vn, self._vkey, pos0, pos0, 0,
+                                  self._nsp_full, self._split_full, ws=ws)   # [T, Hq, D]
+                kc.index_copy_(1, pos, kn.transpose(0, 1))         # visible from the next step on
+                vc.index_copy_(1, pos, vn.transpose(0, 1))
+                blk = tp.all_reduce(L.o.gemm(K.sigmoid_gate(a.reshape(T, Hq * D), qg, D)))
+            else:
+                conv_state, state = self.cache[il]
+                qkv, z = L.qkv.gemm(h), L.gate.gemm(h)             # [T, _qkv_l], [T, Hv*S]
+                ab = L.alpha_beta.gemm(h)                          # [T, 2*Hv] = [alpha | beta]
+                # `deltanet.verify` reads g and beta with one shared row stride, so both
+                # rows of the merged projection leave it contiguous (an eager sigmoid on a
+                # slice would otherwise keep the slice's stride)
+                g = (L.ssm_a * F.softplus(ab[:, :Hv] + L.dt_bias)).contiguous()
+                beta = torch.sigmoid(ab[:, Hv:]).contiguous()
+                self._vraw[il][:T].copy_(qkv)                      # for rollback's conv history
+                y, _ = deltanet.verify(qkv, conv_state, L.conv, g, beta, state,
+                                       self.n_key_l, qk_eps=eps, states=self._vstates[il])
+                y = deltanet.norm_gated(y.view(T, Hv, S), z.view(T, Hv, S), L.ssm_norm, eps)
+                blk = tp.all_reduce(L.ssm_out.gemm(y.reshape(T, -1)))
+            x, h = K.res_norm(x, blk, L.post_attn_norm, eps)
+            d = tp.all_reduce(L.ffn_down.gemm(K.silu_mul_gu(L.gate_up.gemm(h))))
+            w_next = self.layers[il + 1].attn_norm if il + 1 < c.n_layer else self.output_norm
+            x, h = K.res_norm(x, d, w_next, eps)
+        self.last_hidden = h        # C11: [T, D] after the final norm, every row of the verify
+        return tp.all_gather(self.lm_head.gemm(h))
+
+    @torch.inference_mode()
+    def verify(self, tokens: list[int]) -> torch.Tensor:
+        """C11: append 2..spec_max tokens like `forward`, one kernel pass, and return
+        the logits after each of them ([T, n_vocab] float32, equal on every rank).
+
+        Every DeltaNet layer keeps what the block produced -- the state of each
+        token and its raw conv rows -- in the buffers of `_init_verify`, and
+        leaves the live state and history alone: `rollback` is what moves a
+        prefix of the block back into them, so a `verify` that is never rolled
+        back leaves the model behind `n_past` and the next `verify` refuses to
+        run. Every choice here is host-side (T, `n_past`, `max_ctx`), so both
+        ranks of a TP run take the same path and call the same collectives (3.4)."""
+        T = len(tokens)
+        if not 2 <= T <= self.spec_max:
+            raise ValueError(f"verify needs 2..{self.spec_max} tokens, got {T}")
+        if self._vmark is not None:
+            raise ValueError("the previous verify is still waiting for its rollback")
+        if self.n_past + T > self.max_ctx:
+            raise ValueError(f"context full ({self.n_past} + {T} > {self.max_ctx})")
+        self._init_verify()
+        pos0 = self.n_past
+        h = self._vhost
+        h[0] = pos0
+        for i, t in enumerate(tokens):
+            h[1 + i] = t
+        self._vbuf.copy_(h)
+        self._v32host[0] = pos0
+        self._v32.copy_(self._v32host)
+        self._vT = T
+        out = self._verify_body()
+        self.n_past = pos0 + T
+        self._vmark = (pos0, T)
+        return out                                 # [T, n_vocab]: row i = logits after tokens[i]
+
+    @torch.inference_mode()
+    def rollback(self, n: int) -> None:
+        """C11: bring the context back to `n` tokens, right after a `verify` that
+        started at `pos0` and wrote T rows (`pos0 + 1 <= n <= pos0 + T`).
+
+        Per recurrent layer: the live delta state becomes the buffer row of the
+        last kept token, and the conv history is rebuilt from the old one plus
+        the kept raw rows (`conv_rebuild`) -- the trap of the card, since the
+        history is K-1 rows that a rejected token pushed around. The attention
+        layers need nothing (their caches are full: `kv_key_pos` hides every slot
+        at or past `n_past`), so `n_past` is the only thing that moves there.
+
+        Unlike a ring model, `n == n_past` is **not** a no-op here: `verify`
+        never touched the states, so committing the last kept row is exactly the
+        work this call has to do for a fully accepted block."""
+        mark = self._vmark
+        if mark is None:
+            raise ValueError("rollback is only allowed right after verify")
+        pos0, T = mark
+        if self.n_past != pos0 + T:
+            self._vmark = None
+            raise ValueError("rollback is only allowed right after verify, before any other step")
+        if not pos0 + 1 <= n <= pos0 + T:
+            raise ValueError(f"rollback needs {pos0 + 1} <= n <= {pos0 + T}, got {n}")
+        self._vmark = None
+        keep = n - pos0                                    # 1..T tokens of the block are real
+        for il, L in enumerate(self.layers):
+            if L.is_attn:
+                continue
+            conv_state, state = self.cache[il]
+            state.copy_(self._vstates[il][keep - 1])
+            conv_rebuild(keep, conv_state, self._vraw[il][:T], conv_state, self._vhist)
+        self.n_past = n
+
     def memory_report(self) -> dict:
-        """Bytes on this GPU (C3)."""
+        """Bytes on this GPU (C3), the speculative buffers included once a `verify`
+        has taken them (C11, S35: `spec_max` states per recurrent layer)."""
+        spec = getattr(self, "_spec_bytes", 0)
         return {"weights": self._weights_bytes,
                 "cache": self.kv_bytes(),
                 "scratch": self._scratch_bytes,
-                "device_total": self._weights_bytes + self.kv_bytes() + self._scratch_bytes}
+                "spec": spec,
+                "device_total": self._weights_bytes + self.kv_bytes() + self._scratch_bytes + spec}
