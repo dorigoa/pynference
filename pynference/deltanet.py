@@ -474,3 +474,75 @@ def prefill(x, conv_state, w, g, beta, state, n_key_heads, qk_eps=1e-6):
         y.stride(0), g.stride(0), out.stride(0),
         BLOCK_S=_np2(S), num_warps=8)
     return out
+
+
+# ------------------------------------------------------------- verify (S35)
+@triton.jit
+def _delta_verify_k(Y, G, BETA, ST, STN, OUT, T, H_K, S, eps, scale,
+                    stride_y, stride_g, stride_out, stride_stn,
+                    BLOCK_S: tl.constexpr):
+    """Gated delta rule over a chunk, keeping the state of every step (S35).
+
+    Same per-token math as `_delta_prefill_k` (same op order, so `verify` and
+    `decode` stay numerically comparable, C12), but `ST` is **read-only**: the
+    state after each token t is stored in `STN` [T, H_v, S, S] instead. The
+    speculative loop must leave the live state untouched and hand `rollback`
+    the state of the token it keeps.
+    """
+    h = tl.program_id(0)
+    km = h % H_K
+    s = tl.arange(0, BLOCK_S)
+    m = s < S
+    ii = tl.arange(0, BLOCK_S)[:, None]
+    m2 = (ii < S) & (s[None, :] < S)
+    base = ST + h * S * S + ii * S + s[None, :]
+    M = tl.load(base, mask=m2, other=0.0)
+    q0 = km * S
+    k0 = (H_K + km) * S
+    v0 = (2 * H_K + h) * S
+    for t in range(T):
+        q = tl.load(Y + t * stride_y + q0 + s, mask=m, other=0.0)
+        k = tl.load(Y + t * stride_y + k0 + s, mask=m, other=0.0)
+        v = tl.load(Y + t * stride_y + v0 + s, mask=m, other=0.0)
+        q = q * tl.rsqrt(tl.sum(q * q, 0) + eps)
+        k = k * tl.rsqrt(tl.sum(k * k, 0) + eps)
+        M = M * tl.exp(tl.load(G + t * stride_g + h))
+        delta = (v - tl.sum(M * k[:, None], 0)) * tl.load(BETA + t * stride_g + h)
+        M = M + k[:, None] * delta[None, :]
+        tl.store(STN + t * stride_stn + h * S * S + ii * S + s[None, :], M,
+                 mask=m2)
+        tl.store(OUT + t * stride_out + h * S + s,
+                 tl.sum(M * q[:, None], 0) * scale, mask=m)
+
+
+def verify(x, conv_state, w, g, beta, state, n_key_heads, qk_eps=1e-6,
+           states=None):
+    """`prefill` for a speculative chunk, live states left alone (S35).
+
+    Same inputs as `prefill` (x [T, C] raw conv rows, conv_state [K-1, C],
+    state [H_v, S, S], w [C, K], g/beta [T, H_v]), but **neither
+    `conv_state` nor `state` is written**: the new conv history lands in a
+    scratch buffer the caller does not see (the model rebuilds the history at
+    rollback from the raw rows it kept, 3.8) and the state after every token t
+    is written into `states[t]` ([T, H_v, S, S]). `states` is allocated here
+    when None; the model passes a static buffer, whose address must survive a
+    graph replay (C11). Returns `(out [T, H_v, S] x 1/sqrt(S), states)`.
+    """
+    T, C = x.shape
+    H_v, S, S2 = state.shape
+    assert S == S2
+    assert states is None or (states.shape[0] >= T and states.shape[1:] == (H_v, S, S))
+    y = torch.empty(T, C, dtype=torch.float32, device=x.device)
+    hist = torch.empty_like(conv_state)
+    _conv_prefill_k[(triton.cdiv(C, 256), triton.cdiv(T, 32))](
+        x, conv_state, hist, w, y, T, C,
+        x.stride(0), conv_state.stride(0), hist.stride(0),
+        K=w.shape[1], BLOCK_C=256, BLOCK_T=32, num_warps=4)
+    if states is None:
+        states = torch.empty(T, H_v, S, S, dtype=torch.float32, device=x.device)
+    out = torch.empty(T, H_v, S, dtype=torch.float32, device=x.device)
+    _delta_verify_k[(H_v,)](
+        y, g, beta, state, states, out, T, n_key_heads, S, qk_eps, S ** -0.5,
+        y.stride(0), g.stride(0), out.stride(0), states.stride(0),
+        BLOCK_S=_np2(S), num_warps=8)
+    return out, states
