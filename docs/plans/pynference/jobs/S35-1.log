@@ -1,0 +1,29 @@
+== start 14:44:10
+[env] torch 2.15.0+xpu xpu devices 2
+-- pytest verify start 14:44:11
+== pytest verify try 1 exit 0 (14:44:19)
+7 passed in 7.51s
+== first step after rollback-style decode exit 0 (14:44:21)
+PASSED tests/gpu/test_deltanet_verify.py::test_verify_first_step_after_decode
+1 passed, 6 deselected in 1.85s
+-- pytest deltanet start 14:44:21
+== pytest deltanet try 1 exit 0 (14:44:25)
+10 passed, 2 skipped in 2.60s
+[mem] T=2: stati 3.1 MB/layer, 151 MB/rank su 48 layer ricorrenti; ingressi conv tenuti 2.0 MB/rank
+[mem] T=4: stati 6.3 MB/layer, 302 MB/rank su 48 layer ricorrenti; ingressi conv tenuti 3.9 MB/rank
+[mem] T=8: stati 12.6 MB/layer, 604 MB/rank su 48 layer ricorrenti; ingressi conv tenuti 7.9 MB/rank
+[mem] dev 0: libero 33.37 GB su 34.24 GB
+[mem] dev 0 T=4: alloc 0.30 GB ok, libero 33.37 -> 33.06 GB
+[mem] dev 0 T=8: alloc 0.60 GB ok, libero 33.37 -> 32.76 GB
+[mem] dev 1: libero 34.20 GB su 34.24 GB
+[mem] dev 1 T=4: alloc 0.30 GB ok, libero 34.20 -> 33.72 GB
+[mem] dev 1 T=8: alloc 0.60 GB ok, libero 34.20 -> 33.42 GB
+== mem probe exit 0 (14:44:26)
+ 14:44:26 up  5:14,  3 users,  load average: 9.31, 11.44, 9.75
+total 20
+-rw-rw-r-- 1 alvise alvise 110 Dec  3 14:44 deltanet-1.log
+-rw-rw-r-- 1 alvise alvise 110 Dec  3 14:44 deltanet.log
+-rw-rw-r-- 1 alvise alvise 271 Dec  3 14:44 first-step.log
+-rw-rw-r-- 1 alvise alvise  98 Dec  3 14:44 verify-1.log
+-rw-rw-r-- 1 alvise alvise  98 Dec  3 14:44 verify.log
+== end 14:44:26 job_rc=0
