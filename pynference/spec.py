@@ -127,7 +127,17 @@ class MTPDrafter(Drafter):
     token of each step, broadcast from rank 0 (`tp.broadcast`) so the ranks cannot
     diverge on a last bit of an otherwise identical logit (3.4). `steps` and `desync`
     are counters for the report; a `desync` costs acceptance, never correctness — the
-    target verifies every proposal."""
+    target verifies every proposal.
+
+    A head with `own_kv` (the Qwen3.8 block of S36, plan 3.8) is the other case: it
+    attends a cache of its own, so keeping *that* aligned is the drafter's job too.
+    Every token the model takes through `forward`/`decode` adds one row — row `p` is
+    `(embedding(token_p), hidden of token_{p-1})`, and the predecessor is the hook's
+    newest row or `h` itself — while the rows the steps of a cycle wrote from their own
+    hidden states are dropped in `accept` and rewritten from the target rows of the
+    tokens it kept. Positions then advance across a cycle, one per proposal, and a cache
+    that does not line up is counted and clamped, never raised over: a stale row costs
+    draft quality, never text."""
 
     def __init__(self, head, model=None, tp=None):
         self.head = head
@@ -138,6 +148,7 @@ class MTPDrafter(Drafter):
         self._hook_h: torch.Tensor | None = None
         self._hook_pos = -1                  # position that hidden belongs to
         self._prev_hook = getattr(self.model, "hidden_hook", None)
+        self.own = bool(getattr(head, "own_kv", False))   # the head keeps its own KV (S36)
         self.steps = 0        # head steps run
         self.desync = 0       # confirms/proposals the model state did not line up with
         self.model.hidden_hook = self._on_hidden
@@ -145,14 +156,51 @@ class MTPDrafter(Drafter):
     # ---- keeping the hidden state of the last confirmed token ----
     def _on_hidden(self, tokens, hidden, pos0) -> None:
         """C11's hook: `forward`/`decode` just added `tokens` at `pos0`; remember the
-        hidden state of the newest one (a clone: the model's rows are static buffers)."""
+        hidden state of the newest one (a clone: the model's rows are static buffers),
+        and hand the piece to a head with its own cache before that row moves."""
+        if self.own:
+            self._fill_own(list(tokens), hidden, pos0)
         self._hook_h = hidden[-1:].clone()
         self._hook_pos = pos0 + len(tokens) - 1
         if self._prev_hook is not None:      # another consumer keeps working
             self._prev_hook(list(tokens), hidden, pos0)
 
+    # ---- a head with a cache of its own: keeping that cache the context's length ----
+    def _before(self, pos0: int) -> torch.Tensor | None:
+        """The target hidden state of the token at `pos0 - 1`, the predecessor the rows
+        about to be written are conditioned on: the newest row the hook reported when that
+        is its token, else `h`, which is exactly that row whenever `conf == pos0` says the
+        drafter is aligned with the context. A context the drafter never followed has no
+        honest answer: count it and answer `None` (zeros), which costs draft quality and
+        never text."""
+        if self._hook_h is not None and self._hook_pos == pos0 - 1:
+            return self._hook_h
+        if self.h is not None and self.conf == pos0:
+            return self.h
+        self.desync += 1
+        return None
+
+    def _fill_own(self, tokens: list[int], hidden: torch.Tensor, pos0: int) -> None:
+        """The rows `pos0`.. of the block's cache, from the hook's report: row `p` is
+        built from `hidden[p - pos0]`'s predecessor, so the piece needs one row in front
+        of it and none at `pos0 == 0`, where the context (and the cache) starts over."""
+        if pos0 == 0:
+            self.head.reset()               # the rows of the old context are gone
+            prev = None
+        else:
+            prev = self._before(pos0)
+        if self.head.n_kv != pos0:
+            # a cache that does not stop where the context does: the surplus rows are
+            # proposals the model never took, the gap ones rows we were never told about.
+            # Both are counted and cut -- an exception here would cost a whole request.
+            self.desync += 1
+            self.head.n_kv = pos0
+        self.head.fill(tokens, hidden, pos0, prev)
+
     def begin(self, tokens: list[int]) -> None:
         self.conf = 0                       # a new generation: nothing we knew applies
+        if self.own and self.head.n_kv != len(tokens):
+            self.desync += 1                # a prompt row did not come through the hook
         self._confirm(tokens, first=True)
 
     def accept(self, tokens: list[int]) -> None:
@@ -181,18 +229,48 @@ class MTPDrafter(Drafter):
                 h = lh[want - self.conf:want - self.conf + 1]     # the rows of a verify
         if h is None and self._hook_pos == want:
             h = self._hook_h
+        if self.own:
+            self._realign_own(tokens, lh)   # runs on the old `h`: see its docstring
         if h is not None:
             self.h = h.clone().float()      # C11: those buffers are static, always copy
         elif self.conf != n:
             self.desync += 1                # stale hidden: drafts get worse, never wrong
         self.conf = n
 
+    def _realign_own(self, tokens: list[int], lh: torch.Tensor | None) -> None:
+        """Rewrite the rows of the last cycle from the target's own hidden states.
+
+        The steps of that cycle wrote one row per proposal, each conditioned on the
+        hidden state the *previous proposal* got out of the block -- the head's own, not
+        the model's. `verify` decided which of those tokens the model keeps and left its
+        rows in `last_hidden`, so the rows `conf`..`n - 1` of the block's cache go back
+        with the model's hidden states in front of them, `self.h` (the state of the token
+        before the block) being the predecessor of the first. The row of `conf` comes out
+        identical to the one the first step wrote -- it is conditioned on a confirmed
+        token -- and rewriting it too keeps one rule for the whole block (plan S36).
+
+        Must run before `self.h` moves to the last kept token, and after a `rollback`,
+        which is where the engine calls `accept`: the model's rows are still the verify's."""
+        start = self.conf                   # where the verify started: the rewrite starts too
+        if lh is None or lh.shape[0] <= 1:
+            return                          # a plain forward/decode: the hook wrote that row
+        kept = len(tokens) - start          # 1..T: pending, plus the proposals that stayed
+        if kept <= 0:
+            return
+        if lh.shape[0] < kept:              # fewer rows than tokens kept: no honest rewrite
+            self.desync += 1
+            return
+        self.head.n_kv = start              # drop the rows of the proposals it did not take
+        self.head.fill(tokens[start:], lh[:kept], start, self.h)
+
     # ---- proposing ----
     def draft(self, tokens: list[int], k: int) -> list[int]:
         """`k` greedy proposals after `tokens` (= the confirmed context + the pending
         token): the first step is fed the pending token and the hidden state of the
         token before it, each later one its own token and its own hidden state, and all
-        of them the position `model.n_past` (3.7).
+        of them the position `model.n_past` (3.7) -- except in a head with its own cache,
+        where each proposal sits one position further than the last, because each one is
+        written as a row of that cache and read by the next step (3.8).
 
         Only the first token comes from the host: a step's `argmax` is handed to the next
         step as it stands on the device, so a `k`-step cycle is one host round trip at the
@@ -204,9 +282,15 @@ class MTPDrafter(Drafter):
         if len(tokens) - 1 != self.conf:    # not the context we are aligned with
             self.desync += 1
         pos = int(self.model.n_past)
+        if self.own and self.head.n_kv != pos:
+            # the block's cache has to stop exactly where the context does, or its steps
+            # would write rows over the wrong position. An empty draft costs this cycle's
+            # speed-ups and nothing else, and the hook of the next step re-aligns it.
+            self.desync += 1
+            return []
         tok, h, ids = tokens[-1], self.h, []
-        for _ in range(k):
-            logit, h = self.head.step(tok, h, pos)
+        for i in range(k):
+            logit, h = self.head.step(tok, h, pos + i if self.own else pos)
             self.steps += 1
             tok = logit.argmax()            # `step` takes a device token: no host in between
             ids.append(tok)

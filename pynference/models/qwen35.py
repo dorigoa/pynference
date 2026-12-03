@@ -201,8 +201,10 @@ class _Layer:
 
 class Qwen35:
     # C11 (S35): the model verifies a speculative block of 2..spec_max tokens and
-    # can roll it back. `hidden_hook` is declared here and called by S36 (the MTP
-    # drafter is its only user); `last_hidden` is written by `_decode_body` and by
+    # can roll it back. `hidden_hook` is the MTP drafter's feed (S36): `forward`
+    # calls it once per piece and `decode` for its one token, `verify` never does
+    # -- after a rollback it is `drafter.accept` that picks the rows of the kept
+    # tokens. `last_hidden` is written by `forward`, `_decode_body` and
     # `_verify_body`, and `_vmark` is the "a verify is waiting to be rolled back"
     # flag. The buffers behind them are allocated by the first `verify`, not here:
     # with the speculative path off the model's footprint must not change (3.4).
@@ -515,8 +517,11 @@ class Qwen35:
                 x = x + blk
                 x = x + self._ffn(il, x)
             self.n_past += len(part)
+            if self.hidden_hook is not None:      # C11: one call per piece, every row normed
+                self.hidden_hook(part, rms_norm(x, self.output_norm, c.eps), pos0)
             if all_logits:
                 outs.append(self.logits(x))
+        self.last_hidden = rms_norm(x[-1:], self.output_norm, c.eps)   # C11: [1, D]
         if all_logits:
             return torch.cat(outs)
         return self.logits(x[-1:])[0]
@@ -604,6 +609,8 @@ class Qwen35:
             self._graph.replay()
             out = self._graph_out
         self.n_past += 1
+        if self.hidden_hook is not None:          # C11: the single token just added
+            self.hidden_hook([token], self.last_hidden, pos)
         return out[0]
 
     def _capture(self):
