@@ -4,7 +4,7 @@ Two GPUs (inside a job):
 
   torchrun --nproc_per_node=2 bench/spec_bench.py -m MODEL.gguf \
       [--spec ngram|mtp] [--spec-k 3] [--spec-draft-model HEAD.gguf] \
-      [-o OUT.json] [--ctx 1024] [--max-tokens 256]
+      [-o OUT.json] [--ctx 1024] [--max-tokens 256] [--watch 120]
 
 For every prompt of `tests/golden/spec_prompts.json` (S29: 6 prompts, greedy,
 256 tokens) the answer is generated **in the same process and the same model**
@@ -67,10 +67,12 @@ wait forever on a collective (3.4). One JSON to `-o` (default
 when the table came out non-empty.
 """
 import argparse
+import faulthandler
 import json
 import os
 import statistics
 import sys
+import threading
 import time
 
 import torch
@@ -101,7 +103,7 @@ def prompt_ids(tok, p) -> list[int]:
     return tok.encode(chat_prompt(p["messages"]) if "messages" in p else p["text"])
 
 
-def _timed(run, dev, warmup: int, reset=None):
+def _timed(run, dev, warmup: int, reset=None, label=None, say=None):
     """(tokens, seconds) of `run()`, after `warmup` discarded runs of the same thing.
 
     The discarded runs are the whole reason the numbers mean something: the capture
@@ -111,12 +113,19 @@ def _timed(run, dev, warmup: int, reset=None):
 
     `reset` opens the conversation (a `Session.reset`): two `Session`s share one model,
     and a fresh `Session` has nothing to compare the prompt against, so without it the
-    second one would continue on the first one's context."""
+    second one would continue on the first one's context.
+
+    `label` marks the two halves for `--watch`: the discarded runs are where a capture or
+    a compile lands, and they are not the run the timeout is measured against."""
     if reset is not None:
         reset()
     for _ in range(warmup):
+        if label:
+            _mark(WHERE["prompt"], f"{label} warmup", say)
         run()
     _sync(dev)
+    if label:
+        _mark(WHERE["prompt"], f"{label} run", say)
     t = time.perf_counter()
     gen = run()
     _sync(dev)
@@ -128,6 +137,88 @@ def _sync(dev):
     of this script drive it with the `FakeModel`)."""
     if dev is not None:
         torch.xpu.synchronize(dev)
+
+
+# ---- where a run is, for when it does not finish (job S36-1: four arms hit their
+# `timeout` with nothing in the log past the arm's own line) ----
+WHERE = {"prompt": "-", "phase": "-", "t0": 0.0, "tphase": 0.0,
+         "lock": threading.Lock()}
+
+
+def _mark(prompt: str, phase: str, say=None) -> None:
+    """Say which part of a prompt's measurement is starting, and remember it for `--watch`.
+
+    One line per phase, flushed: they cost nothing next to the run they label, and without
+    them a timed-out arm answers no question at all -- `mtp-k3` of job S36-1 stops right
+    after the load lines, where the `off` run, the `on` one, the `_margin` walk and the
+    `_trace` replay look exactly the same from outside. The mark is what `--watch` prints,
+    and what it calls stuck."""
+    with WHERE["lock"]:
+        WHERE.update(prompt=prompt, phase=phase, tphase=time.perf_counter())
+    if say is not None:
+        say(f"[spec_bench]   {phase} [{prompt}]"
+            f" t+{time.perf_counter() - WHERE['t0']:.0f}s", flush=True)
+
+
+def _counters(model, drafter, controller) -> dict:
+    """The counters a phase is read against: attributes only, never a method -- a method
+    of the model would touch the device from a second thread, an `int` cannot."""
+    out = {"n_past": getattr(model, "n_past", None)}
+    for obj in (drafter, controller):
+        for k in ("steps", "desync", "blocks", "drafted", "accepted"):
+            v = getattr(obj, k, None)
+            if isinstance(v, int):
+                out[f"{type(obj).__name__}.{k}"] = v
+    return out
+
+
+def _watch(say, model, drafter, controller, seconds: int) -> None:
+    """A daemon thread that says where the run is, and dumps the stacks once it is stuck.
+
+    `--watch 120`: every `seconds` one line -- the current phase and the counters of the
+    drafter, of the controller and the model's `n_past`, which tell a loop that is still
+    turning from one that is not (both print the same phase). When neither the phase nor
+    the counters move for two ticks, the tracebacks of every thread of this rank go to
+    stderr. That is the whole point: an arm killed by `timeout` after 20 silent minutes is
+    unwinnable otherwise, and the wall clock a job spends is the one thing it cannot get
+    back.
+
+    Reading another thread's attributes is all this does. The main thread is inside a C
+    call that dropped the GIL (a collective, a kernel wait), which is why this thread gets
+    to run at all; and no exception may leave the loop, because a watchdog that raises
+    would take the measurement down with it.
+
+    Returns the event that stops it: a watchdog outliving the run it watches would keep
+    dumping stacks into the log of whatever comes next."""
+    state = {"last": None, "stuck": 0}
+    stop = threading.Event()
+
+    def loop():
+        while not stop.wait(seconds):
+            try:
+                with WHERE["lock"]:
+                    prompt, phase = WHERE["prompt"], WHERE["phase"]
+                    age = time.perf_counter() - WHERE["tphase"]
+                    t = time.perf_counter() - WHERE["t0"]
+                cnt = ", ".join(f"{k} {v}" for k, v in
+                                sorted(_counters(model, drafter, controller).items()))
+                say(f"[spec_bench] watch: [{prompt}] {phase} t+{t:.0f}s"
+                    f" ({age:.0f}s in this phase), {cnt}", flush=True)
+                now = (prompt, phase, cnt)
+                state["stuck"] = state["stuck"] + 1 if now == state["last"] else 0
+                state["last"] = now
+                if state["stuck"] >= 2:
+                    say(f"[spec_bench] watch: STUCK in {phase} [{prompt}] for"
+                        f" {state['stuck'] * seconds}s -> stacks", flush=True)
+                    faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
+                    sys.stderr.flush()
+            except Exception as exc:                    # never fatal: see the docstring
+                say(f"[spec_bench] watch: {type(exc).__name__}: {exc}", flush=True)
+
+    threading.Thread(target=loop, name="spec-bench-watch", daemon=True).start()
+    say(f"[spec_bench] watch every {seconds}s (stacks after two ticks without motion)",
+        flush=True)
+    return stop
 
 
 def _last_row(logits: torch.Tensor) -> torch.Tensor:
@@ -331,32 +422,40 @@ def _mean_k(asked: list[int], slept: int) -> tuple[float | None, int | None, lis
 
 
 def bench_one(model, tok, dev, sess_off, sess_on, controller, p, max_tokens, warmup,
-              stop_ids, trace=False) -> dict:
+              stop_ids, trace=False, say=None) -> dict:
     """The two runs of one prompt and their C15 record.
 
     `k_mean`/`k_mode`/`k_range` are what the adaptive controller actually asked for on
     **this** prompt (the S34 table: the point is that the depth follows the text, so a row of
-    the table that cannot say which k it ran at says nothing)."""
+    the table that cannot say which k it ran at says nothing).
+
+    `say` labels the phases for `--watch` (see `_mark`); `None` keeps it silent, which is
+    what the CPU tests of this script pass."""
     ids = prompt_ids(tok, p)
     rec = {"name": p["name"], "n_prompt": len(ids)}
+    _mark(p["name"], "encode", say)
     # the room check is host-side and identical on every rank: nobody waits on a collective
     if len(ids) + max_tokens + 2 > model.max_ctx:
         rec["too_long"] = True
         return rec
     off_gen, t_off = _timed(lambda: sess_off.generate(ids, max_tokens, dict(GREEDY), stop_ids),
-                            dev, warmup, reset=sess_off.reset)
+                            dev, warmup, reset=sess_off.reset, label="off", say=say)
     asked0 = _asked(controller)
     before = controller.stats() if controller is not None else None
     on_gen, t_on = _timed(lambda: sess_on.generate(ids, max_tokens, dict(GREEDY), stop_ids),
-                          dev, warmup, reset=sess_on.reset)
+                          dev, warmup, reset=sess_on.reset, label="on", say=say)
     after = controller.stats() if controller is not None else None
     asked1 = _asked(controller)
     asked = [b - a for a, b in zip(asked0, asked1)]
 
     tok_s_off = len(off_gen) / max(t_off, 1e-9)
     tok_s_on = len(on_gen) / max(t_on, 1e-9)
+    _mark(p["name"], "compare", say)
     diff = next((i for i, (a, b) in enumerate(zip(off_gen, on_gen)) if a != b),
                 None if len(off_gen) == len(on_gen) else min(len(off_gen), len(on_gen)))
+    if diff is not None:      # a second walk of the answer: worth a line of its own
+        _mark(p["name"], "margin", say)
+    gap = None if diff is None else _margin(model, dev, ids, off_gen, diff)
     rec.update({
         "n_gen": len(off_gen),
         "tok_s_off": round(tok_s_off, 2),
@@ -367,7 +466,7 @@ def bench_one(model, tok, dev, sess_off, sess_on, controller, p, max_tokens, war
         "steps": after["blocks"] - before["blocks"],
         "identical": diff is None,
         "first_diff": diff,
-        "gap": None if diff is None else _margin(model, dev, ids, off_gen, diff),
+        "gap": gap,
     })
     rec["accept_rate"] = round(rec["accepted"] / rec["drafted"], 4) if rec["drafted"] else None
     rec["accepted_per_step"] = round(rec["accepted"] / rec["steps"], 3) if rec["steps"] else None
@@ -378,7 +477,9 @@ def bench_one(model, tok, dev, sess_off, sess_on, controller, p, max_tokens, war
         # the margin of the `off` path alone cannot tell a near tie from a bug once the
         # walks have drifted apart: read the two rows that decided it, and the drift
         # under them (untimed, so it costs nothing when the texts agree)
+        _mark(p["name"], "trace", say)
         rec["trace"] = _trace(model, dev, sess_on, ids, off_gen, on_gen, diff, stop_ids)
+    _mark(p["name"], "done", say)
     return rec
 
 
@@ -738,6 +839,11 @@ def main(argv=None) -> int:
                     help="JSON file with the prompts to measure, instead of the 6 golden ones"
                          " (same shape: a `name` and exactly one of `text`/`messages`). S36"
                          " asks for a second set: prompts that do not trigger reasoning")
+    ap.add_argument("--watch", type=int, default=0, metavar="SECONDS",
+                    help="0 is off: every SECONDS print which phase of which prompt the run"
+                         " is in with the drafter/controller counters, and once nothing moves"
+                         " for two ticks dump every thread's traceback (job S36-1 lost four"
+                         " arms to a timeout that left no line to read)")
     ap.add_argument("-o", "--out", default=None, help="output JSON (default $PYI_JOB_OUT)")
     args = ap.parse_args(argv)
 
@@ -835,20 +941,30 @@ def main(argv=None) -> int:
         tp.close()
         return 2
 
+    if args.watch < 0:
+        say(f"[spec_bench] --watch {args.watch}: seconds, or 0 to leave it off")
+        tp.close()
+        return 2
+    WHERE["t0"] = time.perf_counter()
+    watch = _watch(say, model, drafter, controller, args.watch) if args.watch > 0 else None
+
     recs, control = [], {}
     for p in prompts:
         rec = bench_one(model, tok, dev, sess_off, sess_on, controller, p,
-                        args.max_tokens, args.warmup, stop_ids, trace=True)
+                        args.max_tokens, args.warmup, stop_ids, trace=True, say=say)
         recs.append(rec)
         if rec.get("first_diff") is not None and control_modes:
             # the case C12 was written for: read the two rows that decided it, and ask the
             # same question of two paths with no drafter in them (both untimed)
+            _mark(p["name"], "control", say)
             control[p["name"]] = _control(model, sess_off, p, prompt_ids(tok, p),
                                           args.max_tokens, stop_ids, control_modes,
                                           args.decode, say)
         if tp.is_main:
             print(json.dumps(rec, sort_keys=True), flush=True)
 
+    if watch is not None:
+        watch.set()               # the measurements are over: no watchdog for the summary
     # the drafter's own counters, out of the measurements: `desync` (the MTP head of S33)
     # is the first thing to look at when acceptance comes out below the reference's -- a
     # head that lost the model's hidden state costs proposals, never correctness

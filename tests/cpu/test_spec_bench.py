@@ -18,6 +18,7 @@ import importlib.util
 import json
 import math
 import pathlib
+import time
 
 import pytest
 import torch
@@ -321,6 +322,83 @@ def test_the_warmup_runs_the_same_thing_and_is_discarded():
                         reset=lambda: resets.append(1))
     assert gen == [7, 8] and len(calls) == 3, "2 discarded + 1 measured"
     assert resets == [1], "the conversation opens once, the rest self-resets"
+
+
+# ---- where a run is, and where it stopped (job S36-1: four arms died on their
+# `timeout` with one line in the log, and there was nothing to read from that) ----
+
+def test_the_log_says_which_phase_the_run_is_in(bench, capsys):
+    """Which of the two runs was it in, and was it still generating or already replaying
+    a trace? `--watch` reads a mark, so the marks print whether or not anybody asked to
+    watch -- the one line a timed-out arm leaves behind is the one line too few."""
+    code, _ = _run(bench)
+    lines = [ln[len("[spec_bench]   "):].split(" t+")[0]
+             for ln in capsys.readouterr().out.splitlines()
+             if ln.startswith("[spec_bench]   ")]
+    assert lines[:6] == ["encode [two-word]", "off warmup [two-word]", "off run [two-word]",
+                         "on warmup [two-word]", "on run [two-word]",
+                         "compare [two-word]"], lines
+    assert lines[6] == "done [two-word]", "identical texts: no margin, no trace to walk"
+    assert lines[-1] == "done [list]", "the last prompt closes its own sequence"
+
+
+def test_a_mark_without_a_say_still_reaches_the_watchdog():
+    """`bench_one` is called without `say` by the CPU tests and by anything that wants the
+    record and no log; the watchdog must still know where the run is, which is the only
+    thing it prints."""
+    where = dict(sb.WHERE)
+    try:
+        sb.WHERE.update(t0=time.perf_counter())
+        sb._mark("quiet", "on run")
+        assert sb.WHERE["prompt"] == "quiet" and sb.WHERE["phase"] == "on run"
+    finally:
+        sb.WHERE.clear()
+        sb.WHERE.update(where)
+
+
+def test_the_watchdog_dumps_the_stacks_of_a_run_that_stopped(capfd):
+    """The dump is the point: a phase that does not move and counters that do not move is
+    a hang, and the stacks of this rank are the answer. Ticks of 20 ms so the test costs a
+    few hundred of them, and a `FakeModel` for the counters. `faulthandler` writes to the
+    descriptor, so this reads `capfd`, not `capsys`."""
+    where = dict(sb.WHERE)
+    try:
+        now = time.perf_counter()
+        sb.WHERE.update(prompt="hang", phase="on run", t0=now, tphase=now)
+        stop = sb._watch(lambda *a, **k: print(*a, **k), FakeModel(), None, None, 0.02)
+        time.sleep(0.25)
+        err, out = capfd.readouterr().err, capfd.readouterr().out
+        stop.set()
+    finally:
+        sb.WHERE.clear()
+        sb.WHERE.update(where)
+    assert "STUCK in on run [hang]" in err + out, err + out
+    assert "test_spec_bench.py" in err, "the dump names the frame that is not moving"
+
+
+def test_the_watchdog_reports_a_run_that_is_still_moving(capfd):
+    """The other half, and the half the job reads on a healthy arm: the line says which
+    prompt and phase, and carries the counters -- a drafter whose `steps` climb is a
+    drafter that is working, however slow the model is."""
+    where = dict(sb.WHERE)
+    try:
+        now = time.perf_counter()
+        sb.WHERE.update(prompt="slow", phase="on run 0", t0=now, tphase=now)
+        m = FakeModel()
+        stop = sb._watch(lambda *a, **k: print(*a, **k), m, None, None, 0.05)
+        for i in range(12):                  # the run moves under the watchdog's feet
+            time.sleep(0.02)
+            m.n_past += 1                    # a context growing one token at a time
+            sb._mark("slow", f"on run {i}")  # and a phase that is not the same as before
+        time.sleep(0.06)
+        err, out = capfd.readouterr().err, capfd.readouterr().out
+        stop.set()
+    finally:
+        sb.WHERE.clear()
+        sb.WHERE.update(where)
+    assert out.count("watch: [slow] on run") >= 2, out
+    assert "STUCK" not in err + out, "a run that moves must not be dumped"
+    assert "n_past" in out, out
 
 
 def test_the_margin_is_the_probability_gap_of_the_plain_run():

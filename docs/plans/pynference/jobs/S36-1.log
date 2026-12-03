@@ -1,0 +1,342 @@
+== start 19:48:50
+[env] torch 2.15.0+xpu xpu devices 2
+== prompts exit 0 (19:48:51): prompts: code-write:495 code-edit:1822 summarize:2530 chat-it:323 chat-en:334 json-extract:584 prompts-nothink: count30:97 translate:110 jsonline:83 square-fn:93 capital:63 
+== llama-server --version: version: 1.1.0-dev (build 12774, commit 171527522) built with IntelLLVM 2026.2.0 for Linux x86_64 
+== llama-server --help (19:48:52)
+--rope-scaling {none,linear,yarn}       RoPE frequency scaling method, defaults to linear unless specified by
+                                        - none: no special loading mode
+--override-kv KEY=TYPE:VALUE,...        advanced option to override model metadata by key. to specify multiple
+-hff,  --hf-file FILE                   Hugging Face model file. If specified, it will override the quant in
+--spec-draft-type-k, -ctkd, --cache-type-k-draft TYPE
+                                        KV cache data type for K for the draft model
+                                        (env: LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_K)
+--spec-draft-type-v, -ctvd, --cache-type-v-draft TYPE
+                                        KV cache data type for V for the draft model
+                                        (env: LLAMA_ARG_SPEC_DRAFT_CACHE_TYPE_V)
+----- speculative params -----
+--spec-draft-hf, -hfd, -hfrd, --hf-repo-draft <user>/<model>[:quant]
+                                        Same as --hf-repo, but for the draft model (default: unused)
+                                        (env: LLAMA_ARG_SPEC_DRAFT_HF_REPO)
+--spec-draft-threads, -td, --threads-draft N
+--spec-draft-threads-batch, -tbd, --threads-batch-draft N
+                                        same as --threads-draft)
+--spec-draft-cpu-mask, -Cd, --cpu-mask-draft M
+                                        Draft model CPU affinity mask. Complements cpu-range-draft (default:
+--spec-draft-cpu-range, -Crd, --cpu-range-draft lo-hi
+                                        Ranges of CPUs for affinity. Complements --cpu-mask-draft
+--spec-draft-cpu-strict, --cpu-strict-draft <0|1>
+                                        Use strict CPU placement for draft model (default: same as
+--spec-draft-prio, --prio-draft N       set draft process/thread priority : 0-normal, 1-medium, 2-high,
+--spec-draft-poll, --poll-draft <0|1>   Use polling to wait for draft model work (default: same as --poll)
+--spec-draft-cpu-mask-batch, -Cbd, --cpu-mask-batch-draft M
+                                        Draft model CPU affinity mask. Complements cpu-range-draft (default:
+--spec-draft-cpu-strict-batch, --cpu-strict-batch-draft <0|1>
+                                        Use strict CPU placement for draft model (default: --cpu-strict-draft)
+--spec-draft-prio-batch, --prio-batch-draft N
+-- spec_bench mtp-k3 start 19:48:52
+== spec_bench mtp-k3 try 1 exit 124 (20:08:52)
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 256, spec mtp k=3, head auto, warmup 1
+Traceback (most recent call last):
+    )(*cmd_args)
+    ~^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+    return launch_agent(
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+    result = agent.run()
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 293168 got signal: 15
+!! non e' la firma di trasporto: ritentare non servirebbe
+-- spec_bench mtp-adaptive-k3 start 20:08:52
+== spec_bench mtp-adaptive-k3 try 1 exit 1 (20:10:06)
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 256, spec mtp adaptive k<=3, head auto, warmup 1
+[rank0]: Traceback (most recent call last):
+[rank0]: RuntimeError: Inplace update to inference tensor outside InferenceMode is not allowed.You can make a clone to get a normal tensor before doing inplace update.See https://github.com/pytorch/rfcs/pull/17 for more details.
+[rank1]: Traceback (most recent call last):
+[rank1]: RuntimeError: Inplace update to inference tensor outside InferenceMode is not allowed.You can make a clone to get a normal tensor before doing inplace update.See https://github.com/pytorch/rfcs/pull/17 for more details.
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+bench/spec_bench.py FAILED
+------------------------------------------------------------
+Failures:
+[1]:
+  time      : 2026-12-03_20:10:06
+  host      : ubuntu
+  rank      : 1 (local_rank: 1)
+  exitcode  : 1 (pid: 295154) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+------------------------------------------------------------
+Root Cause (first observed failure):
+[0]:
+  time      : 2026-12-03_20:10:06
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 295153) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+!! non e' la firma di trasporto: ritentare non servirebbe
+-- spec_bench ngram-k3 start 20:10:06
+== spec_bench ngram-k3 try 1 exit 124 (20:30:07)
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 256, spec ngram k=3, head auto, warmup 1
+Traceback (most recent call last):
+    )(*cmd_args)
+    ~^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+    return launch_agent(
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+    result = agent.run()
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 295254 got signal: 15
+!! non e' la firma di trasporto: ritentare non servirebbe
+-- spec_bench mtp-adaptive-k7 start 20:30:07
+== spec_bench mtp-adaptive-k7 try 1 exit 1 (20:31:01)
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 256, spec mtp adaptive k<=7, head auto, warmup 1
+[rank0]: Traceback (most recent call last):
+[rank0]: RuntimeError: Inplace update to inference tensor outside InferenceMode is not allowed.You can make a clone to get a normal tensor before doing inplace update.See https://github.com/pytorch/rfcs/pull/17 for more details.
+[rank1]: Traceback (most recent call last):
+[rank1]: RuntimeError: Inplace update to inference tensor outside InferenceMode is not allowed.You can make a clone to get a normal tensor before doing inplace update.See https://github.com/pytorch/rfcs/pull/17 for more details.
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+bench/spec_bench.py FAILED
+------------------------------------------------------------
+Failures:
+[1]:
+  time      : 2026-12-03_20:31:00
+  host      : ubuntu
+  rank      : 1 (local_rank: 1)
+  exitcode  : 1 (pid: 297239) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+------------------------------------------------------------
+Root Cause (first observed failure):
+[0]:
+  time      : 2026-12-03_20:31:00
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 297238) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+!! non e' la firma di trasporto: ritentare non servirebbe
+-- spec_bench mtp-k3-fused start 20:31:01
+== spec_bench mtp-k3-fused try 1 exit 124 (20:51:02)
+[Qwen3.8-27B-Q8_0] fused, ctx 1024, max_tokens 256, spec mtp k=3, head auto, warmup 1
+Traceback (most recent call last):
+    )(*cmd_args)
+    ~^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+    return launch_agent(
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+    result = agent.run()
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 297333 got signal: 15
+!! non e' la firma di trasporto: ritentare non servirebbe
+-- headmem start 20:51:02
+== headmem exit 0 (20:51:20)
+[mem] ctx 8192 world 2: head kv (2, 2, 8192, 256) torch.float16 = 16.0 MB/rank (32.0 MB su 2 rank)
+[mem] target {"weights": 13631.6, "cache": 330.8, "scratch": 0.0, "spec": 0.0, "device_total": 13962.4} MB/rank
+[mem] device free 16.73 GB of 31.89 GB (head kv = 0.0484 of the target's cache)
+-- spec_bench mtp-k3-nothink start 20:51:20
+== spec_bench mtp-k3-nothink try 1 exit 124 (21:11:20)
+[spec_bench] prompts from results/jobs/S36-1/prompts-nothink.json: ['count30', 'translate', 'jsonline', 'square-fn', 'capital']
+[spec_bench] prompts from results/jobs/S36-1/prompts-nothink.json: ['count30', 'translate', 'jsonline', 'square-fn', 'capital']
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 256, spec mtp k=3, head auto, warmup 1
+Traceback (most recent call last):
+    )(*cmd_args)
+    ~^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+    return launch_agent(
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+    result = agent.run()
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 299089 got signal: 15
+!! non e' la firma di trasporto: ritentare non servirebbe
+== table exit 1 (21:11:20)
+
+[tab] === i 6 prompt golden ===
+[tab] bracci senza JSON: ['mtp-k3', 'mtp-adaptive-k3', 'ngram-k3', 'mtp-adaptive-k7', 'mtp-k3-fused'] -> niente tabella per questi
+
+[tab] === i prompt senza ragionamento ===
+[tab] bracci senza JSON: ['mtp-k3-nothink'] -> niente tabella per questi
+!! almeno un braccio MTP sta sotto 0,97x su un prompt
+-- llama-server off start 21:11:21
+== up (21:11:36): llama-server up on 8091 
+== llama off exit 0 (21:12:54)
+[llama off] code-write: pred 256 tok/s 18.922279002251233 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] code-edit: pred 256 tok/s 18.74980560863303 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] summarize: pred 256 tok/s 18.690296870078907 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] chat-it: pred 256 tok/s 18.91695744997633 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] chat-en: pred 119 tok/s 18.970243725833036 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] json-extract: pred 256 tok/s 18.8322470696285 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] wrote llama-off.json
+== llama off exit 0 (21:12:54)
+-- llama-server on start 21:12:56
+== up (21:13:12): llama-server up on 8091 
+== llama on exit 0 (21:14:21)
+[llama on] code-write: pred 256 tok/s 26.74328460392252 draft 175.0/237.0 = 0.7384 in 80.0 steps per_pos {'0': 72.0, '1': 56.0, '2': 47.0}
+[llama on] code-edit: pred 256 tok/s 32.04868383596352 draft 188.0/200.0 = 0.94 in 67.0 steps per_pos {'0': 65.0, '1': 64.0, '2': 59.0}
+[llama on] summarize: pred 256 tok/s 28.916341395625107 draft 181.0/219.0 = 0.8265 in 73.0 steps per_pos {'0': 68.0, '1': 61.0, '2': 52.0}
+[llama on] chat-it: pred 256 tok/s 22.37894700998838 draft 159.0/286.0 = 0.5559 in 96.0 steps per_pos {'0': 73.0, '1': 51.0, '2': 35.0}
+[llama on] chat-en: pred 256 tok/s 17.233768020776758 draft 130.0/371.0 = 0.3504 in 124.0 steps per_pos {'0': 72.0, '1': 38.0, '2': 20.0}
+[llama on] json-extract: pred 256 tok/s 28.877827988707978 draft 181.0/222.0 = 0.8153 in 74.0 steps per_pos {'0': 65.0, '1': 59.0, '2': 57.0}
+[llama on] wrote llama-on.json
+== llama on exit 0 (21:14:21)
+== llama on-nothink exit 0 (21:14:46)
+[llama on-nothink] count30: pred 166 tok/s 30.783260473398038 draft 120.0/135.0 = 0.8889 in 45.0 steps per_pos {'0': 43.0, '1': 41.0, '2': 36.0}
+[llama on-nothink] translate: pred 249 tok/s 27.41038104076996 draft 172.0/228.0 = 0.7544 in 76.0 steps per_pos {'0': 69.0, '1': 56.0, '2': 47.0}
+[llama on-nothink] jsonline: pred 101 tok/s 27.088811481105147 draft 69.0/93.0 = 0.7419 in 31.0 steps per_pos {'0': 26.0, '1': 23.0, '2': 20.0}
+[llama on-nothink] square-fn: pred 48 tok/s 24.713455372231962 draft 31.0/48.0 = 0.6458 in 16.0 steps per_pos {'0': 12.0, '1': 11.0, '2': 8.0}
+[llama on-nothink] capital: pred 63 tok/s 25.98191742359954 draft 42.0/60.0 = 0.7 in 20.0 steps per_pos {'0': 17.0, '1': 13.0, '2': 12.0}
+[llama on-nothink] wrote llama-on-nothink.json
+0.27.238.341 I slot print_timing: id  0 | task 1 | draft acceptance = 0.73840 (  175 accepted /   237 generated), mean len =  3.19
+0.36.834.267 I slot print_timing: id  1 | task 86 | draft acceptance = 0.94000 (  188 accepted /   200 generated), mean len =  3.81
+0.47.509.196 I slot print_timing: id  2 | task 158 | draft acceptance = 0.82648 (  181 accepted /   219 generated), mean len =  3.48
+0.59.706.762 I slot print_timing: id  3 | task 238 | draft acceptance = 0.55594 (  159 accepted /   286 generated), mean len =  2.66
+1.15.192.869 I slot print_timing: id  0 | task 339 | draft acceptance = 0.35040 (  130 accepted /   371 generated), mean len =  2.05
+1.24.948.771 I slot print_timing: id  1 | task 469 | draft acceptance = 0.81532 (  181 accepted /   222 generated), mean len =  3.45
+1.30.801.764 I slot print_timing: id  2 | task 548 | draft acceptance = 0.88889 (  120 accepted /   135 generated), mean len =  3.67
+1.40.292.477 I slot print_timing: id  3 | task 598 | draft acceptance = 0.75439 (  172 accepted /   228 generated), mean len =  3.26
+1.44.400.988 I slot print_timing: id  0 | task 679 | draft acceptance = 0.74194 (   69 accepted /    93 generated), mean len =  3.23
+1.46.713.198 I slot print_timing: id  1 | task 715 | draft acceptance = 0.64583 (   31 accepted /    48 generated), mean len =  2.94
+1.49.494.776 I slot print_timing: id  2 | task 736 | draft acceptance = 0.70000 (   42 accepted /    60 generated), mean len =  3.10
+== compare exit 2 (21:14:48)
+[cmp golden] INCONCLUSIVE: mancano mtp-k3.json
+[cmp senza-ragionamento] INCONCLUSIVE: mancano mtp-k3-nothink.json
+!! il confronto di accettazione non è verde (rc=2)
+== regress qwen35-27b exit 0 (21:15:58)
+== regress qwen35-27b: ours --ref (fused) 21:14:48
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+== ours exit 0 (21:15:27)
+== regress qwen35-27b: ppl 21:15:27
+== ppl exit 0 (21:15:58)
+Final estimate: PPL = 1.0167 +/- 0.00624  (2040 scored tokens, 13.2s)
+chat-it: max |dp| 2.28e-05 over top-10
+chat-en: max |dp| 4.90e-05 over top-10
+code: max |dp| 3.91e-06 over top-10
+raw: max |dp| 1.62e-05 over top-10
+ppl: baseline 1.0167, now 1.0167, rel diff 0.000%
+PASS
+PASS
+== canary gemma4 exit 0 (21:17:40)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 10.4s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (21:29:33)
+267 passed, 7 skipped, 1 warning in 711.81s (0:11:51)
+ 21:29:33 up 11:59,  3 users,  load average: 3.95, 2.51, 2.49
+total 364
+-rw-rw-r-- 1 alvise alvise 10863 Dec  3 20:10 bench-mtp-adaptive-k3-1.log
+-rw-rw-r-- 1 alvise alvise 10863 Dec  3 20:10 bench-mtp-adaptive-k3.log
+-rw-rw-r-- 1 alvise alvise 10860 Dec  3 20:31 bench-mtp-adaptive-k7-1.log
+-rw-rw-r-- 1 alvise alvise 10860 Dec  3 20:31 bench-mtp-adaptive-k7.log
+-rw-rw-r-- 1 alvise alvise  4042 Dec  3 20:08 bench-mtp-k3-1.log
+-rw-rw-r-- 1 alvise alvise  4039 Dec  3 20:51 bench-mtp-k3-fused-1.log
+-rw-rw-r-- 1 alvise alvise  4039 Dec  3 20:51 bench-mtp-k3-fused.log
+-rw-rw-r-- 1 alvise alvise  4042 Dec  3 20:08 bench-mtp-k3.log
+-rw-rw-r-- 1 alvise alvise  4295 Dec  3 21:11 bench-mtp-k3-nothink-1.log
+-rw-rw-r-- 1 alvise alvise  4295 Dec  3 21:11 bench-mtp-k3-nothink.log
+-rw-rw-r-- 1 alvise alvise  4044 Dec  3 20:30 bench-ngram-k3-1.log
+-rw-rw-r-- 1 alvise alvise  4044 Dec  3 20:30 bench-ngram-k3.log
+-rw-rw-r-- 1 alvise alvise   819 Dec  3 21:17 canary.log
+-rw-rw-r-- 1 alvise alvise   114 Dec  3 21:14 compare.log
+-rw-rw-r-- 1 alvise alvise  5252 Dec  3 21:14 compare.py
+-rw-rw-r-- 1 alvise alvise  1015 Dec  3 20:51 headmem.log
+-rw-rw-r-- 1 alvise alvise  1118 Dec  3 20:51 headmem.py
+-rw-rw-r-- 1 alvise alvise 64006 Dec  3 19:48 llama-help.log
+-rw-rw-r-- 1 alvise alvise   372 Dec  3 21:12 llama-off-chat-en.txt
+-rw-rw-r-- 1 alvise alvise  1024 Dec  3 21:12 llama-off-chat-it.txt
+-rw-rw-r-- 1 alvise alvise  1079 Dec  3 21:12 llama-off-code-edit.txt
+-rw-rw-r-- 1 alvise alvise   998 Dec  3 21:11 llama-off-code-write.txt
+-rw-rw-r-- 1 alvise alvise  3532 Dec  3 21:11 llama-off-first-response.json
+-rw-rw-r-- 1 alvise alvise  2938 Dec  3 21:12 llama-off.json
+-rw-rw-r-- 1 alvise alvise   475 Dec  3 21:12 llama-off-json-extract.txt
+-rw-rw-r-- 1 alvise alvise   641 Dec  3 21:12 llama-off.log
+-rw-rw-r-- 1 alvise alvise  1264 Dec  3 21:12 llama-off-summarize.txt
+-rw-rw-r-- 1 alvise alvise   937 Dec  3 21:14 llama-on-chat-en.txt
+-rw-rw-r-- 1 alvise alvise  1032 Dec  3 21:13 llama-on-chat-it.txt
+-rw-rw-r-- 1 alvise alvise  1093 Dec  3 21:13 llama-on-code-edit.txt
+-rw-rw-r-- 1 alvise alvise   988 Dec  3 21:13 llama-on-code-write.txt
+-rw-rw-r-- 1 alvise alvise  3583 Dec  3 21:13 llama-on-first-response.json
+-rw-rw-r-- 1 alvise alvise  3501 Dec  3 21:14 llama-on.json
+-rw-rw-r-- 1 alvise alvise   490 Dec  3 21:14 llama-on-json-extract.txt
+-rw-rw-r-- 1 alvise alvise   861 Dec  3 21:14 llama-on.log
+-rw-rw-r-- 1 alvise alvise   263 Dec  3 21:14 llama-on-nothink-capital.txt
+-rw-rw-r-- 1 alvise alvise   353 Dec  3 21:14 llama-on-nothink-count30.txt
+-rw-rw-r-- 1 alvise alvise  2514 Dec  3 21:14 llama-on-nothink-first-response.json
+-rw-rw-r-- 1 alvise alvise  2919 Dec  3 21:14 llama-on-nothink.json
+-rw-rw-r-- 1 alvise alvise   314 Dec  3 21:14 llama-on-nothink-jsonline.txt
+-rw-rw-r-- 1 alvise alvise   763 Dec  3 21:14 llama-on-nothink.log
+-rw-rw-r-- 1 alvise alvise   180 Dec  3 21:14 llama-on-nothink-square-fn.txt
+-rw-rw-r-- 1 alvise alvise   919 Dec  3 21:14 llama-on-nothink-translate.txt
+-rw-rw-r-- 1 alvise alvise  1067 Dec  3 21:13 llama-on-summarize.txt
+-rw-rw-r-- 1 alvise alvise  3898 Dec  3 21:11 llamarun.py
+-rw-rw-r-- 1 alvise alvise 14895 Dec  3 21:14 llama-server-8091.log
+-rw-rw-r-- 1 alvise alvise 14895 Dec  3 21:14 llama-server.log
+-rw-rw-r-- 1 alvise alvise    24 Dec  3 21:11 llama-start-off.log
+-rw-rw-r-- 1 alvise alvise    24 Dec  3 21:13 llama-start-on.log
+-rw-rw-r-- 1 alvise alvise    98 Dec  3 19:48 llama-version.log
+drwxrwxr-x 2 alvise alvise  4096 Dec  3 19:48 prompts
+-rw-rw-r-- 1 alvise alvise   173 Dec  3 19:48 prompts.log
+drwxrwxr-x 2 alvise alvise  4096 Dec  3 19:48 prompts-nothink
+-rw-rw-r-- 1 alvise alvise   658 Dec  3 19:48 prompts-nothink.json
+-rw-rw-r-- 1 alvise alvise   753 Dec  3 21:29 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise   822 Dec  3 21:15 regress-qwen35-27b.log
+-rw-rw-r-- 1 alvise alvise   280 Dec  3 21:11 table.log
+-rw-rw-r-- 1 alvise alvise  5614 Dec  3 21:11 table.py
+== end 21:29:33 job_rc=1

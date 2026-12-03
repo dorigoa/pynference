@@ -42,6 +42,34 @@ class BroadTP(step_ref.FakeTP):
         return t
 
 
+class BufTP(BroadTP):
+    """`BroadTP` with the real `TP`'s persistent buffers (`parallel.TP._buf`: one
+    `torch.empty` per `(purpose, dtype)`, kept alive so oneCCL's registrations and the
+    graph addresses never move, and every collective copies through it).
+
+    That copy is what job S36-1 tripped on: a buffer first touched inside
+    `torch.inference_mode()` -- which is where a target's forward, `verify` and `step`
+    all are -- is an *inference* tensor, and `b.copy_(...)` on one outside inference
+    mode raises. `world=1` cannot show it with the real class (its `all_reduce` returns
+    the input), so this mirrors the copy at line 86 of `parallel.py`."""
+
+    def __init__(self, world=1, rank=0):
+        super().__init__(world, rank)
+        self.buffers: dict = {}
+
+    def _buf(self, key, numel, dtype):
+        b = self.buffers.get((key, dtype))
+        if b is None or b.numel() < numel:
+            b = self.buffers[(key, dtype)] = torch.empty(max(numel, 1 << 20), dtype=dtype)
+        return b
+
+    def all_reduce(self, t):
+        b = self._buf("ar", t.numel(), t.dtype)
+        b.copy_(t.reshape(-1))
+        t.reshape(-1).copy_(b)
+        return t
+
+
 class SpecTarget(step_ref.FakeTarget):
     """The target the drafter is paired with: `FakeTarget` for the head, C11 for the
     drafter.
@@ -179,21 +207,27 @@ class Recorder:
         return logit, h_next
 
 
-def build_head(seed=5):
-    """A production head over a `SpecTarget`, with `Ref` for the same weights."""
+def build_head(seed=5, tp=None):
+    """A production head over a `SpecTarget`, with `Ref` for the same weights.
+
+    `tp` replaces the fake collective on both sides: the embedding `fill` runs is the
+    *target's*, so a test that wants a `tp` with the real buffers has to hand the same
+    object to the target before the head is built (the head keeps the one it is given)."""
     g = step_ref.FakeGGUF(step_ref.weights(seed))
     cfg = Qwen35Config(**CFG)
     target = SpecTarget(g, cfg)
+    if tp is not None:
+        target.tp = tp
     head = Qwen35MTP(target, target.tp)
     ref = step_ref.Ref(g.w, cfg, step_ref.Embed(g.w["token_embd.weight"].t()),
                        step_ref.Embed(g.w["output.weight"].t()))
     return head, target, ref, cfg
 
 
-def setup(seed=5, prompt=None, chunk=3, record=False):
+def setup(seed=5, prompt=None, chunk=3, record=False, tp=None):
     """The drafter installed, then the prompt through `forward` in `chunk`s: `begin` has
     not been called yet, so every prompt row is the hook's doing."""
-    head, target, ref, cfg = build_head(seed)
+    head, target, ref, cfg = build_head(seed, tp=tp)
     d = MTPDrafter(head)
     if record:
         d.head = head = Recorder(head)
@@ -314,6 +348,42 @@ def test_the_dropped_rows_are_gone_from_the_read_too():
     d.accept(list(target.ctx))
     assert head.n_kv == base + 1 < base + 3
     assert target.n_past == len(target.ctx) == base + 1
+
+
+def test_the_rewrite_of_a_cycle_survives_a_buffer_born_in_inference_mode():
+    """Job S36-1's two `mtp-adaptive-*` arms died on the first `accept` with
+
+        RuntimeError: Inplace update to inference tensor outside InferenceMode ...
+
+    in `parallel.py:86`, the `b.copy_(t.view(-1))` of `all_reduce`. The reason is a split
+    nobody had to notice before: the target's `forward`/`decode`/`verify` and the head's
+    `step` are all `@torch.inference_mode()`, so the persistent buffer of the embedding's
+    `all_reduce` is created there and stays an inference tensor for the whole run -- and
+    `Session._generate_spec` calls `drafter.accept` *outside* any inference mode, which is
+    exactly where `_realign_own` rewrites the cycle's rows. `fill` runs in inference mode
+    like `step` now, which is what keeps the two collective calls on one side of it.
+
+    The block below is that split, with a `BufTP` for the collective: the cycle under
+    inference mode, the `accept` outside it. Before the decorator this raised; and the
+    assertion on the buffer is what pins the precondition -- a buffer born outside
+    inference mode would make the test pass for the wrong reason."""
+    head, target, ref, cfg, d, prompt = setup(tp=BufTP())
+    with torch.inference_mode():            # the decorated paths of the real model
+        target.forward(prompt, chunk=3)     # the hook fills the cache: the buffer is born here
+        d.begin(list(target.ctx))
+        base, pending = target.n_past, 7
+        draft = d.draft(list(target.ctx) + [pending], 3)
+        target.verify([pending] + draft)
+        tokens = list(target.ctx[:base + 1])    # nothing kept: the cycle's rows all go
+        target.rollback(len(tokens))
+    buf = target.tp.buffers[("ar", torch.float32)]
+    assert torch.is_inference(buf), "the buffer has to be the inference one the target made"
+    assert not torch.is_grad_enabled(), "outside the block we are back in grad mode"
+
+    d.accept(tokens)                        # the call that is not in inference mode
+    assert head.n_kv == len(tokens) == target.n_past and d.desync == 0
+    for p, t in enumerate(tokens):
+        assert_row(ref, head, p, t, torch.zeros(cfg.n_embd) if p == 0 else target.hiddens[p - 1])
 
 
 # ---- a cache that does not line up: counted, clamped, never fatal ----

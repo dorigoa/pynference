@@ -170,6 +170,7 @@ class Qwen35MTP:
         vc[:, pos0:pos0 + T] = v.transpose(0, 1).to(vc.dtype)
         self.n_kv = pos0 + T
 
+    @torch.inference_mode()
     def fill(self, tokens: list[int], hs, pos0: int, prev_h=None) -> None:
         """Write the rows `pos0`.. of the cache for `tokens`, and only those.
 
@@ -181,7 +182,14 @@ class Qwen35MTP:
         first token of a sequence (`pos0 == 0`).
 
         The rows have to arrive in order, so `pos0` is the cache's length. Attention,
-        `attn_output` and the FFN are not needed to write a row and are not run."""
+        `attn_output` and the FFN are not needed to write a row and are not run.
+
+        Under `inference_mode`, like `step` and like every path of the target: it runs
+        `embed_tokens`, and a collective's persistent buffer (`parallel.TP._buf`) is an
+        *inference* tensor once the target's forward has created it there, so the same
+        collective run outside inference mode -- which is where `MTPDrafter.accept`
+        rewrites the cycle rows from -- dies on its `copy_` (job S36-1, arms
+        `mtp-adaptive-*`). The decorator is what keeps the two on the same side."""
         T = len(tokens)
         if T == 0:
             return
