@@ -82,6 +82,11 @@ class MTPCpu(Gemma4MTP):
             w = w[cols[0]:cols[1], :]
         return Dense(w.contiguous().float())
 
+    def _linear_stack(self, names):
+        """The two `[K, N]` weights stacked on the output columns, which is the GGUF-order
+        form of the row-stacked `[2N, K]` matrix `_linear_stack` builds on a GPU."""
+        return Dense(torch.cat([self.g.w[n].contiguous().float() for n in names], dim=1))
+
 
 class FakeTP:
     def __init__(self, world=1, rank=0):
@@ -101,11 +106,15 @@ class FakeTP:
 
 class FakeTarget:
     """The target side of what `Gemma4MTP` touches: `cfg`, `cache`, `n_past`, `max_ctx`,
-    `v0`/`v1` and `embed_tokens` (which includes the `sqrt(n_embd)` the drafter's input needs).
-    Caches are fp16 like the real ones, `[kv heads of this rank, slots, head dim]`."""
+    `v0`/`v1`, `kv_dtype` and `embed_tokens` (which includes the `sqrt(n_embd)` the drafter's
+    input needs). Caches are fp16 like the real ones, `[kv heads of this rank, slots, head
+    dim]`."""
 
     def __init__(self, embed, cache, max_ctx=64):
         self.embed, self.cache, self.max_ctx = embed, cache, max_ctx
+        # the real target's own attribute (`gemma4.py:151`), taken from the caches so the two
+        # cannot drift apart: `_init_fast` sizes the row it gathers with it.
+        self.kv_dtype = cache[0][0].dtype
         self.n_past = N_PAST
         self.v0, self.v1 = 0, D["n_vocab"]
         self.tp = FakeTP()
@@ -331,7 +340,11 @@ def test_head_split_slices_the_way_the_target_does():
         assert torch.equal(L1.q.w, q_w[:, r1[0]:r1[1]].float())
         assert torch.equal(L0.o.w, o_w[r0[0]:r0[1], :].float())          # input columns
         assert torch.equal(L1.o.w, o_w[r1[0]:r1[1], :].float())
-        assert L0.gate.w.shape == weights[f"blk.{il}.ffn_gate.weight"].shape, "the FFN is replicated"
+        gw, uw = (weights[f"blk.{il}.ffn_{n}.weight"] for n in ("gate", "up"))
+        assert L0.gate_up.w.shape == (D["n_embd"], 2 * D["n_ff"]), "the FFN is replicated"
+        assert torch.equal(L0.gate_up.w[:, :D["n_ff"]], gw.float()) \
+            and torch.equal(L0.gate_up.w[:, D["n_ff"]:], uw.float()), \
+            "gate_up must be [gate | up], the split K.gelu_mul reads"
         assert L0.out_scale.numel() == 1 and L0.q_norm.shape == (L0.hd,)
 
         hn = torch.randn(1, D["n_embd"])
@@ -367,6 +380,59 @@ def test_rejects_a_model_it_cannot_attach():
     target.cfg.n_head_kv[3] = 1                         # the layer it reads has other KV heads
     with pytest.raises(ValueError, match="KV heads"):
         MTPCpu(g_mtp, target)
+
+
+def test_the_step_ring_table_is_kv_key_pos_minus_one_slot():
+    """The fused step rebuilds its visibility table on the device (a graph may not read the
+    host), from `n_past` alone. Here the two sides can be compared directly: `_ring_table` is
+    plain tensor arithmetic, and `kernels.kv_key_pos` is what the target's kernels are fed. The
+    table must be that, minus the one slot whose row the step hands to `attn_verify` as the
+    block's own row (`(n_past-1) % window`, the newest written), or a key would be counted
+    twice or lost."""
+    from pynference.kernels import kv_key_pos
+
+    mtp, _, _ = build()
+    W = D["window"]
+    j = torch.arange(W, dtype=torch.int32)
+    for n_past in (1, 2, 7, 8, 9, 11, 16, 17, 64, 1025):     # before, on and past the wrap
+        out = torch.zeros(W, dtype=torch.int32)
+        mtp._ring_table(torch.tensor([n_past], dtype=torch.int32), out, j,
+                        torch.tensor([(n_past - 1) % W], dtype=torch.long))
+        want = kv_key_pos(n_past, W, W, torch.device("cpu")).clone()
+        want[(n_past - 1) % W] = -1
+        assert torch.equal(out, want), (n_past, out.tolist(), want.tolist())
+
+
+def test_the_fast_buffers_fit_the_caches_they_read():
+    """`_init_fast` reads the two target caches the step will attend over: it refuses a ring
+    whose slots are not its window (the table above is built for one), and its `attn_*` splits
+    must cover every slot of both caches, the ring's and the full one's.
+
+    This is also why `_init_fast` may not pin unconditionally: `_step_body` needs the Triton
+    kernels, so the GPU worker is the only place the fast step itself can run, and these
+    buffers are the one part of it a CPU test can still look at."""
+    mtp, _, target = build()
+    mtp._init_fast()
+    W = D["window"]
+    assert mtp._fready
+    assert mtp._fhost.is_pinned() is torch.xpu.is_available(), \
+        "pinned where a graph can use the pinned copy, plain on the CPU container (the rule "\
+        "of `qwen35.py:487`: `pin_memory()` raises with the XPU backend compiled and no device)"
+    assert mtp._fdup.data_ptr() == mtp._fdev[3:4].data_ptr(), \
+        "`_step_fast` writes the ring slot once, into the table's and the gather's tensor"
+    assert set(mtp._fsplit) == {3, 4}                    # last window layer, last full one
+    for kv, (split, nsp) in mtp._fsplit.items():
+        slots = target.cache[kv][0].shape[1]
+        assert split * nsp >= slots and (split >= W if kv == 3 else split >= 256), (kv, split, nsp)
+    assert len(mtp._fnew_k) == len(mtp.layers)
+    for L, kn in zip(mtp.layers, mtp._fnew_k):           # the block's one row, per drafter layer
+        assert kn.shape == (1, target.cache[L.kv][0].shape[0], L.hd)
+
+    mtp, _, target = build(seed=1)
+    kc, vc = target.cache[3]                             # the ring a real target never has
+    target.cache[3] = (torch.zeros(kc.shape[0], 2 * W, kc.shape[2], dtype=kc.dtype), vc)
+    with pytest.raises(NotImplementedError, match="ring"):
+        mtp._init_fast()
 
 
 def test_step_arguments_are_checked():

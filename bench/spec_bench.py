@@ -269,6 +269,12 @@ DECODE_MODES = {"graph": (True, True), "fused": (True, False), "torch": (False, 
 # token-at-a-time loop through the captured graph, through the fused kernels, or
 # through plain torch. Used by the control below, and by nothing else here.
 
+HEAD_MODES = {"graph": (True, True), "fused": (True, False), "torch": (False, False)}
+# the same three paths for the drafter's step (`--head`), as (fast, use_graph) on the
+# head: the step is the most expensive part of a proposal (S34-1: 0,173 decode steps per
+# proposed token, launch-bound), so the job measures it all three ways before trusting
+# the default. `auto` asks for none of them and leaves the head's own choice.
+
 
 def _control(model, sess, p, ids, max_tokens, stop_ids, modes, base, say) -> dict:
     """C12's whole-text clause asked of paths that have nothing to do with speculation:
@@ -515,11 +521,15 @@ def profile_model(model, tok, dev, drafter, p, prefill: int, iters: int, warmup:
     feed = [int(t) for t in ids[:n_prefill]]
     while len(feed) < n_prefill:              # a deeper context than the prompt: repeat it
         feed.append(int(ids[len(feed) % len(ids)]))
+    head = getattr(drafter, "head", None)
     say(f"[profile] prompt {p['name']} ({len(ids)} ids), prefill {n_prefill},"
         f" {iters} iterations after {warmup}, decode"
         f" graph={getattr(model, 'use_graph', None)}"
         f" fused={getattr(model, 'fast_decode', None)},"
-        f" drafter {type(drafter).__name__}", flush=True)
+        f" drafter {type(drafter).__name__}"
+        + ("" if head is None else
+           f" head fast={getattr(head, 'fast', None)} graph={getattr(head, 'use_graph', None)}"),
+        flush=True)
     if not _profile_prewarm(model, dev, ids, say):
         return {}
 
@@ -598,7 +608,6 @@ def profile_model(model, tok, dev, drafter, p, prefill: int, iters: int, warmup:
             flush=True)
     out["draft"] = draft
 
-    head = getattr(drafter, "head", None)
     if head is not None:
         _profile_prefill(model, dev, feed, n_prefill)
         drafter.begin(feed)
@@ -608,12 +617,17 @@ def profile_model(model, tok, dev, drafter, p, prefill: int, iters: int, warmup:
             def one_step():
                 logit, h = head.step(state[0], state[1], pos)
                 state[1] = h
-                state[0] = int(logit.argmax())    # what `draft` does between two steps
+                # what `draft` does between two steps: the token stays on the device, so
+                # this measures the chain a cycle really runs and not a host round trip
+                state[0] = logit.argmax()
 
             step = _timeit(one_step, dev, iters, warmup)
             out["step"] = step
             say(f"[profile] head step        {step * 1e3:8.3f} ms"
                 f"  {step / decode:6.3f}  (one proposal token)", flush=True)
+            if getattr(head, "graph_error", None):    # a capture that failed is a result too
+                out["head_graph_error"] = head.graph_error
+                say(f"[profile] head graph     {head.graph_error}", flush=True)
 
     ngram = NGramDrafter()
     ngram.begin(feed)
@@ -645,6 +659,10 @@ def main(argv=None) -> int:
                     help="tokens per answer (the S29 golden prompts were generated with 256)")
     ap.add_argument("--decode", choices=["graph", "fused", "torch"], default="graph",
                     help="decode path (as in pynference.generate)")
+    ap.add_argument("--head", choices=["auto"] + sorted(HEAD_MODES), default="auto",
+                    help="path of the drafter's step with --spec mtp: the head's own choice"
+                         " (the fused kernels, captured), or the captured graph, the fused"
+                         " kernels eager, or plain torch (plan S34 step 2)")
     ap.add_argument("--warmup", type=int, default=1,
                     help="discarded runs of each measured run (0 keeps the capture cost in)")
     ap.add_argument("--control-decode", default="fused,torch",
@@ -685,8 +703,18 @@ def main(argv=None) -> int:
             f" (spec_max {getattr(model, 'spec_max', 0)}): nothing to measure")
         tp.close()
         return 2
+    head_path = "auto"
+    if args.head != "auto":
+        head = getattr(drafter, "head", None)
+        if head is None:
+            say(f"[spec_bench] --head {args.head} is a --spec mtp option: ignored with"
+                f" --spec {args.spec}")
+        else:                       # asked by name on every rank: the ranks step the same way
+            head.fast, head.use_graph = HEAD_MODES[args.head]
+            head_path = args.head
     say(f"[{tag}] {args.decode}, ctx {args.ctx}, max_tokens {args.max_tokens},"
-        f" spec {args.spec} k={controller.k()}, warmup {args.warmup}", flush=True)
+        f" spec {args.spec} k={controller.k()}, head {head_path}, warmup {args.warmup}",
+        flush=True)
 
     if args.profile:
         # the cycle taken apart (S34 step 1): no Session, no answer, nothing to compare
@@ -700,7 +728,7 @@ def main(argv=None) -> int:
             return 2
         prof = profile_model(model, tok, dev, drafter, p, args.profile_prefill,
                              args.profile_iters, args.warmup, say)
-        prof.update({"model": tag, "spec": args.spec, "decode": args.decode,
+        prof.update({"model": tag, "spec": args.spec, "decode": args.decode, "head": head_path,
                      "ctx": args.ctx, "draft_head": args.spec_draft_model})
         out_path = args.out or os.path.join(os.environ.get("PYI_JOB_OUT", "."),
                                             f"spec_profile_{tag}.json")

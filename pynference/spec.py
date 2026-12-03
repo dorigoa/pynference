@@ -192,19 +192,25 @@ class MTPDrafter(Drafter):
         """`k` greedy proposals after `tokens` (= the confirmed context + the pending
         token): the first step is fed the pending token and the hidden state of the
         token before it, each later one its own token and its own hidden state, and all
-        of them the position `model.n_past` (3.7)."""
+        of them the position `model.n_past` (3.7).
+
+        Only the first token comes from the host: a step's `argmax` is handed to the next
+        step as it stands on the device, so a `k`-step cycle is one host round trip at the
+        end (the `tolist()` of the broadcast) instead of `k` of them (S34 step 2 -- the step
+        is launch-bound, and a sync in the middle of it is the one thing a captured graph
+        could not survive)."""
         if k <= 0 or self.h is None or not tokens:
             return []
         if len(tokens) - 1 != self.conf:    # not the context we are aligned with
             self.desync += 1
         pos = int(self.model.n_past)
-        tok, h, ids = int(tokens[-1]), self.h, []
+        tok, h, ids = tokens[-1], self.h, []
         for _ in range(k):
             logit, h = self.head.step(tok, h, pos)
             self.steps += 1
-            tok = int(logit.argmax())
+            tok = logit.argmax()            # `step` takes a device token: no host in between
             ids.append(tok)
-        t = torch.tensor(ids, dtype=torch.int32, device=self.tp.device)
+        t = torch.stack(ids).to(torch.int32)
         return [int(i) for i in self.tp.broadcast(t, src=0).tolist()]
 
 

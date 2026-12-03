@@ -99,7 +99,12 @@ def test_draft_chains_tokens_and_hidden_at_one_position():
     pending = 4
     draft = d.draft(list(m.ctx) + [pending], 3)
 
-    assert [c[0] for c in head.calls] == [pending, nxt(pending), nxt(nxt(pending))]
+    toks = [c[0] for c in head.calls]
+    assert [int(t) for t in toks] == [pending, nxt(pending), nxt(nxt(pending))]
+    assert not torch.is_tensor(toks[0]), "only the pending token is a host int"
+    assert all(torch.is_tensor(t) for t in toks[1:]), \
+        "each later step must get the previous step's argmax as it stands on the device: a " \
+        "host round trip per step is what makes a chain of k steps k syncs (S34 step 2)"
     assert [c[2] for c in head.calls] == [m.n_past] * 3, "every proposal sits at pending"
     assert torch.equal(head.calls[0][1], d.h)
     for i in (1, 2):            # step i got step i-1's `h_next` (see RecordingHead.step)
