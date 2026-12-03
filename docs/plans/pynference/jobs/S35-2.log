@@ -1,0 +1,44 @@
+== start 15:56:15
+[env] torch 2.15.0+xpu xpu devices 2
+-- battery try 1 start 15:56:16
+== rollback battery try 1 exit 1 (15:57:41)
+[qwen35] ranks up, loading /nvme/gguf/qwen3.8/Qwen3.8-27B-Q8_0.gguf 15:56:19
+[qwen35] level=full lengths=[100, 1000] rounds=8 T=[2, 4, 8] spec_max=8 recurrent=48/64 layers, state sample=[0, 10, 21, 32, 42, 53, 62] load=48s 15:57:07
+[qwen35] warm-up ok 15:57:13
+[qwen35] verify prewarm ok T=8 (2.0s) 15:57:15
+[mem] dev 0: libero 15.43 GB su 31.89 GB
+[mem] dev 1: libero 16.22 GB su 31.89 GB
+[mem] memory_report {"weights": 14293734400, "cache": 346882048, "scratch": 0, "spec": 612167680, "device_total": 15252784128}
+[mem] snapshot 75 MB/rank (stati, storie e righe KV del `Snap`, che e il costo del round, non del modello)
+[qwen35] len 100 start ctx=100 15:57:16
+RES len=100 rounds=8 ctx=130 blk=3.13e-04 step=2.02e-04 poison=0.00e+00 state=4.76e-05/1.4e-05 hist=4.73e-04/3.0e-05 OK
+[qwen35] len 100 done ctx=130 15:57:33
+[qwen35] len 1000 start ctx=1000 15:57:35
+RES len=1000 rounds=8 ctx=1028 blk=2.23e-04 step=1.36e-04 poison=0.00e+00 state=5.81e-06/5.2e-06 hist=2.23e-04/1.9e-05 OK
+[qwen35] len 1000 done ctx=1028 15:57:38
+[rank0]: Traceback (most recent call last):
+[rank0]:     raise ValueError("the previous verify is still waiting for its rollback")
+[rank0]: ValueError: the previous verify is still waiting for its rollback
+[rank1]: Traceback (most recent call last):
+[rank1]:     raise ValueError("the previous verify is still waiting for its rollback")
+[rank1]: ValueError: the previous verify is still waiting for its rollback
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+[0]:
+  time      : 2026-12-03_15:57:41
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 186000) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+!! non e' la firma di trasporto/trasferimento: ritentare non servirebbe
+== tests/gpu exit 0 (16:12:15)
+267 passed, 7 skipped, 1 warning in 873.11s (0:14:33)
+ 16:12:15 up  6:42,  3 users,  load average: 3.79, 2.66, 5.53
+total 28
+-rw-rw-r-- 1 alvise alvise   753 Dec  3 16:12 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise 10144 Dec  3 15:57 qwen35-rollback-1.log
+-rw-rw-r-- 1 alvise alvise 10144 Dec  3 15:57 qwen35-rollback.log
+== end 16:12:15 job_rc=1
