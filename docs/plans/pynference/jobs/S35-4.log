@@ -1,0 +1,82 @@
+== start 17:20:56
+[env] torch 2.15.0+xpu xpu devices 2
+-- gemma battery start 17:20:57 lengths='5 500 1000 1020 1023 1024 1500'
+== gemma battery exit 0 (17:24:43) -> gemma-verify-full.log
+5:[gemma4] ranks up, loading /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf 17:21:00
+12:[gemma4] level=full lengths=[5, 500, 1000, 1020, 1023, 1024, 1500] window=1024 spec_max=8 cache=0.7GiB load=53s 17:21:53
+18:[gemma4] warm-up ok 17:21:59
+19:[gemma4] verify prewarm ok T=8 (0.1s) 17:21:59
+20:[gemma4] len 5 start 17:21:59
+21:RES len=5     rounds=20 verified=109  kept=62   ctx=67    steps_cmp=32 steps_out=0 near_ties=0 drift=1.76e-02 OK
+23:TEXT len=5     diverges=- identical
+24:CACHE len=5     clean=0.0e+00/0 grown=1.4e-02/14774 (rel 8.6e-04, 3 ulp) (max over 2 cache shards) OK
+27:SAME T=[2, 4, 8] dmax pure=5.14e-03 cont=4.09e-03 (worst T=8) bad=0 OK
+28:[gemma4] len 5 done 17:22:19
+29:[gemma4] len 500 start 17:22:19
+30:RES len=500   rounds=20 verified=85   kept=52   ctx=552   steps_cmp=32 steps_out=16 near_ties=0 drift=5.80e+00 OK
+32:TEXT len=500   diverges=- identical
+33:CACHE len=500   clean=0.0e+00/0 grown=7.7e-02/12398 (rel 5.0e-03, 10 ulp) (max over 2 cache shards) OK
+36:SAME T=[2, 4, 8] dmax pure=6.70e-03 cont=5.17e-03 (worst T=8) bad=0 OK
+37:[gemma4] len 500 done 17:22:34
+38:[gemma4] len 1000 start 17:22:34
+39:RES len=1000  rounds=20 verified=106  kept=62   ctx=1062  steps_cmp=32 steps_out=13 near_ties=0 drift=9.15e-01 OK
+41:TEXT len=1000  diverges=- identical
+42:CACHE len=1000  clean=0.0e+00/0 grown=1.6e-02/14795 (rel 9.8e-04, 2 ulp) (max over 2 cache shards) OK
+45:SAME T=[2, 4, 8] dmax pure=8.10e-03 cont=5.83e-03 (worst T=8) bad=0 OK
+46:[gemma4] len 1000 done 17:22:54
+47:[gemma4] len 1020 start 17:22:54
+48:RES len=1020  rounds=20 verified=103  kept=76   ctx=1096  steps_cmp=32 steps_out=2 near_ties=0 drift=2.06e-01 OK
+50:TEXT len=1020  diverges=- identical
+51:CACHE len=1020  clean=0.0e+00/0 grown=5.9e-02/18140 (rel 3.7e-03, 14 ulp) (max over 2 cache shards) OK
+54:SAME T=[2, 4, 8] dmax pure=7.84e-03 cont=5.70e-03 (worst T=8) bad=0 OK
+55:[gemma4] len 1020 done 17:23:15
+56:[gemma4] len 1023 start 17:23:15
+57:RES len=1023  rounds=20 verified=117  kept=76   ctx=1099  steps_cmp=32 steps_out=28 near_ties=0 drift=7.62e-01 OK
+59:TEXT len=1023  diverges=- identical
+60:CACHE len=1023  clean=0.0e+00/0 grown=6.1e-02/18147 (rel 4.8e-03, 8 ulp) (max over 2 cache shards) OK
+64:SAME T=[2, 4, 8] dmax pure=5.63e-03 cont=6.81e-03 (worst T=8) bad=0 OK
+65:[gemma4] len 1023 done 17:23:46
+66:[gemma4] len 1024 start 17:23:46
+67:RES len=1024  rounds=20 verified=100  kept=45   ctx=1069  steps_cmp=32 steps_out=16 near_ties=0 drift=2.66e-01 OK
+69:TEXT len=1024  diverges=- identical
+70:CACHE len=1024  clean=0.0e+00/0 grown=4.3e-02/10749 (rel 3.1e-03, 6 ulp) (max over 2 cache shards) OK
+73:SAME T=[2, 4, 8] dmax pure=6.97e-03 cont=5.95e-03 (worst T=8) bad=0 OK
+74:[gemma4] len 1024 done 17:24:06
+75:[gemma4] len 1500 start 17:24:06
+76:RES len=1500  rounds=20 verified=112  kept=78   ctx=1578  steps_cmp=32 steps_out=0 near_ties=0 drift=3.53e-03 OK
+78:TEXT len=1500  diverges=- identical
+79:CACHE len=1500  clean=0.0e+00/0 grown=7.8e-03/18611 (rel 8.5e-04, 1 ulp) (max over 2 cache shards) OK
+82:SAME T=[2, 4, 8] dmax pure=3.23e-03 cont=2.98e-03 (worst T=8) bad=0 OK
+83:[gemma4] len 1500 done 17:24:32
+84:TIME decode  :  41.00 ms/step
+85:TIME T=2      : verify  46.47 ms + rollback  0.76 ms   c(2) = 1.13
+86:TIME T=4      : verify  53.53 ms + rollback  0.77 ms   c(4) = 1.31
+87:TIME T=8      : verify  90.80 ms + rollback  0.76 ms   c(8) = 2.21
+88:ALL OK
+-- righe FAIL:
+PRE len=1500  dmax=4.91e-02 (bulk-prefill reference, not a gate)
+SAME T=[2, 4, 8] dmax pure=3.23e-03 cont=2.98e-03 (worst T=8) bad=0 OK
+[gemma4] len 1500 done 17:24:32
+TIME decode  :  41.00 ms/step
+TIME T=2      : verify  46.47 ms + rollback  0.76 ms   c(2) = 1.13
+TIME T=4      : verify  53.53 ms + rollback  0.77 ms   c(4) = 1.31
+TIME T=8      : verify  90.80 ms + rollback  0.76 ms   c(8) = 2.21
+ALL OK
+-- missing lengths: '' (17:24:43)
+[verdict] len=5 res_ok=1/1
+[verdict] len=500 res_ok=1/1
+[verdict] len=1000 res_ok=1/1
+[verdict] len=1020 res_ok=1/1
+[verdict] len=1023 res_ok=1/1
+[verdict] len=1024 res_ok=1/1
+[verdict] len=1500 res_ok=1/1
+[verdict] SAME lines=7 ok=7 (one per length)
+[verdict] GEMMA OK
+== gemma verdict exit 0 (17:24:43)
+== tests/gpu exit 0 (17:35:24)
+267 passed, 7 skipped, 1 warning in 637.37s (0:10:37)
+ 17:35:24 up  8:05,  3 users,  load average: 2.90, 2.50, 4.34
+total 16
+-rw-rw-r-- 1 alvise alvise 8209 Dec  3 17:24 gemma-verify-full.log
+-rw-rw-r-- 1 alvise alvise  753 Dec  3 17:35 pytest-gpu.log
+== end 17:35:24 job_rc=0
