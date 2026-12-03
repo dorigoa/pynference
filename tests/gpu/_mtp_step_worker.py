@@ -24,8 +24,8 @@ Job S34-1 measured one step of the head at 5,82 ms to read a few KB of KV -- lau
   same graph**, and the `REPLAY` line says the second depth did not capture a second graph: a
   table frozen at capture time is exactly the failure mode this design exists to avoid (plan
   3.4 rule 3), and the second depth is what would catch it.
-* `CHAIN` -- the free chain each path really runs (each step fed its own `argmax`, as
-  `MTPDrafter.draft` does): the `K` proposal ids must be identical across the paths, and a
+* `CHAIN` -- the free chain each path really runs (each step fed its own `argmax` and its own
+  `h_next`, as `MTPDrafter.draft` does): the `K` proposal ids must be identical across the paths, and a
   divergence is only allowed at the first difference and only at a near tie of the reference,
   because after it the three chains no longer draft the same thing.
 * `DRAFT` -- the step back inside a cycle, with the target on its own graphs
@@ -104,9 +104,15 @@ def set_path(head, path):
 
 
 def chain(head, token, h, pos, k):
-    """`k` steps each fed by its own `argmax`, the way `MTPDrafter.draft` chains them: the
-    token stays on the device, and the hidden -- the graph's static row -- is cloned before the
-    next step can overwrite it (C11's rule for these buffers).
+    """`k` steps each fed by its own `argmax` **and its own `h_next`**, the way
+    `MTPDrafter.draft` chains them (`spec.py`: `logit, h = head.step(tok, h, pos)`): the token
+    stays on the device, and the hidden -- the graph's static row -- is cloned before the next
+    step can overwrite it (C11's rule for these buffers).
+
+    Both halves of the chain have to move together, and job S34-2 is the lesson: a `chain`
+    that advanced only the token fed every step the *same* `h`, so the driven `STEP` group
+    compared a step fed `h_{i-1}` against a reference fed `h_0` and called the difference a
+    violation of the fused kernel (twelve FAILs, on inputs that were never the same).
 
     Returns one tuple per step: `(logit, argmax, h)` on the host, plus the device `h` the next
     step was fed."""
@@ -115,7 +121,7 @@ def chain(head, token, h, pos, k):
         logit, hn = head.step(tok, h, pos)
         hn = hn.clone()
         out.append((logit.float().cpu(), int(logit.argmax()), hn.float().cpu(), hn))
-        tok = logit.argmax()
+        tok, h = logit.argmax(), hn
     return out
 
 
@@ -197,10 +203,14 @@ def cycles(model, drafter, ctx, pending, say, bad, tp):
         say(f"DRAFT cycle {i} n_past={base} k={k} draft={draft} kept={kept}", flush=True)
     mine = sum(drafts) % (1 << 31)
     other = torch.tensor([mine], dtype=torch.int32, device=tp.device)
-    tp.broadcast(other, src=1 - tp.rank)    # both ranks call this: it is a rendezvous, and the
-    same = mine == int(other)               # int32 dtype is the drafter's own buffer (no `_buf`
+    tp.broadcast(other, src=0)              # both ranks call this, with the **same** root: a
+    same = mine == int(other)               # collective whose two ranks name different roots
     say(f"DRAFT-RANKS rank{tp.rank} crc={mine} other={int(other)} equal={same}",
-        flush=True)                          # growth next to a captured graph)
+        flush=True)                          # never completes -- job S34-2's short suite hung
+    #                                        # here until the watchdog fired, and the launcher
+    #                                        # read that as the transport signature. The int32
+    #                                        # dtype is the drafter's own buffer, so no `_buf`
+    #                                        # growth next to a captured graph.
     print(f"[mtp-step] rank {tp.rank}: cycles={ROUNDS} accepted={acc}/{tot} "
           f"desync={drafter.desync} ranks_equal={same}", flush=True)
     if FULL and acc < 1:
@@ -307,6 +317,14 @@ def main():
         dec = timed(lambda: model.decode(ids_long[1]), tp.device)
         say(f"TIME decode            {dec * 1e3:7.3f} ms  (the unit, graph decode, S34-1"
             f" graph-128: 33,54)", flush=True)
+        # `timed` just ran `decode` `WARM + ITERS` times, and a decode *appends*: the context
+        # is now `WARM + ITERS` tokens longer than the `pos` above, and `step` refuses to
+        # propose at a position the target has already passed (job S34-2 died here, at the
+        # first path it timed). Rebuild the state the timings are meant to run on.
+        model.reset()
+        model.forward(ids_long)
+        pos = int(model.n_past)
+        h0 = model.last_hidden.clone()
         st_ms = {}
         for path in PATHS:
             set_path(head, path)

@@ -45,9 +45,12 @@ def test_mtp_step_fused_and_graph():
                or "caught std::exception" in out
                or "Timeout (" in out)
     if r.returncode != 0 and backend:
+        # The tail goes into the message: a hang is only diagnosable from the watchdog's
+        # stacks, and a job that fails here would otherwise leave the log with this test's
+        # source lines and nothing else (job S34-2).
         pytest.fail("the oneCCL/level_zero backend failed or hung on a collective "
                     "(OUT_OF_RESOURCES / watchdog Timeout): not the drafter's step -- rerun "
-                    "the battery (nothing was measured)")
+                    f"the battery (nothing was measured)\n--- worker tail ---\n{out[-5000:]}")
     assert "STEP reference (torch)" in out, out[-6000:]     # the battery really ran
     assert "DRAFT cycle 0" in out, out[-6000:]
     assert "ALL OK" in out and r.returncode == 0, out[-6000:]

@@ -17,10 +17,17 @@ What each one is here for:
   count, both **fail**.
 * `cycles` -- the worker's copy of `engine._generate_spec`'s kept/pending/rollback arithmetic
   (kept = the leading agreements, `rollback(base + 1 + kept)`, `pending` = row `kept`). If
-  that arithmetic drifts from the engine's, every acceptance number job S34-2 reports is
+  that arithmetic drifts from the engine's, every acceptance number the battery reports is
   fiction, and no kernel is being measured. It runs against `fake_model.FakeModel` with a
   head that proposes what the model would, so acceptance is total and a wrong rollback moves
   the context instead of raising.
+* `chain` and the cross-rank exchange -- the two defects job S34-2 paid for with a window and
+  twelve false FAILs, both invisible to a device run and cheap to hold on CPU: a chain that
+  advances only the **token** and leaves the hidden at `h0` compares a step against a reference
+  that never ran it (`chain` must feed each step its own `h_next`, as `MTPDrafter.draft` does),
+  and a `broadcast` whose two ranks name **different roots** never completes, so it looks like
+  the transport dying. CPU cannot deadlock, so the second is gated on the log of collectives
+  each rank would issue: they must be identical, root included.
 """
 import importlib.util
 import pathlib
@@ -172,3 +179,109 @@ def test_the_cycle_loop_leaves_the_context_a_plain_run_would(capsys, monkeypatch
         want.append(t)
     assert m.ctx == want, (m.ctx, want)
     assert m.n_past == len(want)
+
+
+# ---- chain: a step is fed the hidden the previous step produced ----
+class StaticRowHead:
+    """A `Gemma4MTP` that answers from its argument and hands back **one** `h_next` buffer,
+    overwritten at the next call: that is what a captured step does with its static row (C11),
+    and it is what makes a chain that forgot to clone read a hidden that no longer exists.
+
+    The row says `(token, pos)`: reading it back is how the tests see which hidden a step ran
+    on, without trusting `chain` to describe itself."""
+
+    def __init__(self):
+        self.row = torch.zeros(1, 3)
+        self.fed: list[torch.Tensor] = []
+        self.calls = 0
+
+    def step(self, token, h, pos):
+        self.fed.append(h.clone())
+        t = int(token)
+        self.row[0] = torch.tensor([float(t), float(pos), float(self.calls)])
+        self.calls += 1
+        logit = torch.zeros(16, dtype=torch.float32)
+        logit[(t + 1) % 16] = 2.0
+        return logit, self.row
+
+
+def test_a_chain_feeds_each_step_the_hidden_the_previous_one_returned():
+    """`MTPDrafter.draft` chains both halves (`spec.py`: `logit, h = head.step(tok, h, pos)`),
+    so the reference of the `STEP` group must chain them too: with the hidden left at `h0` the
+    driven paths were fed `h_{i-1}` and compared with a reference fed `h_0`, and S34-2 spent
+    twelve `STEP ... FAIL` lines on that difference instead of on the fused kernel."""
+    head = StaticRowHead()
+    h0 = torch.tensor([[7.0, 0.0, 0.0]])
+    out = w.chain(head, 5, h0, 9, 4)
+    assert torch.equal(head.fed[0], h0), head.fed[0]
+    toks = [5] + [int(o[1]) for o in out]        # each step's input token, then the next's
+    assert toks == [5, 6, 7, 8, 9], (toks, out)
+    for i in range(1, 4):
+        want = torch.tensor([[float(toks[i - 1]), 9.0, float(i - 1)]])   # step i-1's own row
+        assert torch.equal(head.fed[i], want), (i, head.fed[i], want)
+
+
+def test_a_chain_keeps_the_rows_a_later_step_overwrote():
+    """The other half of C11 for these buffers: the host rows the gate compares are read off a
+    clone taken **before** the next step runs, or every step of a captured path would report
+    the last step's hidden."""
+    head = StaticRowHead()
+    out = w.chain(head, 5, torch.tensor([[7.0, 0.0, 0.0]]), 9, 3)
+    rows = [o[2] for o in out]
+    assert all(not torch.equal(a, b) for a, b in ((rows[0], rows[1]), (rows[1], rows[2]))), rows
+    assert torch.equal(rows[0], torch.tensor([[5.0, 9.0, 0.0]])), rows[0]   # step 0's own row
+
+
+# ---- the cross-rank exchange: a collective is a rendezvous, roots included ----
+class TwinTP:
+    """A `TP` for one rank that records each collective with the root it was named, into a log
+    the two ranks share. Two ranks calling `broadcast` with different roots do not deadlock on
+    CPU -- they just do nothing -- so what is gated here is the call pattern, which is exactly
+    the thing the real transport cannot survive (job S34-2's short suite hung on
+    `src=1 - tp.rank` until the watchdog fired, and the launcher read the timeout as the
+    transport signature)."""
+
+    def __init__(self, log: dict, rank: int):
+        self.log, self.rank = log, rank
+        self.world, self.device = 2, torch.device("cpu")
+
+    def broadcast(self, t, src=0):
+        self.log.setdefault(self.rank, []).append(("broadcast", src, tuple(t.shape), t.dtype))
+        return t
+
+    def all_reduce(self, t):
+        self.log.setdefault(self.rank, []).append(("all_reduce", None, tuple(t.shape), t.dtype))
+        return t
+
+    def all_gather(self, t):
+        self.log.setdefault(self.rank, []).append(("all_gather", None, tuple(t.shape), t.dtype))
+        return t
+
+    def split(self, n):
+        s = n // self.world
+        return self.rank * s, (self.rank + 1) * s
+
+
+def test_both_ranks_issue_the_same_collectives_with_the_same_roots(capsys, monkeypatch):
+    monkeypatch.setattr(w.W, "arm", lambda s: None)
+    log: dict = {}
+    quiet = lambda *a, **k: None            # noqa: E731  the rank's gate lines: not for pytest
+    for rank in (0, 1):
+        m = FakeModel()
+        m.forward([3, 1, 4, 1, 5])
+        tp = TwinTP(log, rank)
+        head = ModelRuleHead(m)
+        head.tp = tp
+        d = rec.MTPDrafter(head, model=m, tp=tp)
+        d.begin(list(m.ctx))
+        pending = int(FakeModel.logits_for(list(m.ctx)).argmax())
+        bad: list[str] = []
+        w.cycles(m, d, list(m.ctx), pending, quiet, bad, tp)
+        assert bad == [], (rank, bad)
+    capsys.readouterr()
+
+    assert log[0] and log[0] == log[1], (log[0], log[1])
+    assert [c[0] for c in log[0]] == ["broadcast"] * (w.ROUNDS + 1), log[0]   # one per cycle,
+    assert [c[1] for c in log[0]] == [0] * (w.ROUNDS + 1), log[0]             # plus the exchange
+    assert all(c[2] == (w.DRAFT_K,) and c[3] == torch.int32 for c in log[0][:w.ROUNDS]), log[0]
+    assert log[0][-1][2] == (1,) and log[0][-1][3] == torch.int32, log[0]
