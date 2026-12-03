@@ -117,9 +117,9 @@ def test_the_head_file_option_reaches_the_pair(bench, monkeypatch):
     seen: dict = {}
     real = sb.make_spec
 
-    def spy(kind, k, model, warn=lambda msg: None, draft_model=None):
+    def spy(kind, k, model, warn=lambda msg: None, draft_model=None, adaptive=True):
         seen.update(kind=kind, draft_model=draft_model)
-        return real(kind, k, model, warn, draft_model)
+        return real(kind, k, model, warn, draft_model, adaptive=adaptive)
 
     monkeypatch.setattr(sb, "make_spec", spy)
     _run(bench, ["--spec", "ngram", "--spec-draft-model", "/x/mtp.gguf"])
@@ -133,8 +133,8 @@ def test_a_drafter_that_counts_its_own_steps_says_so(bench, capsys, monkeypatch)
     for a drafter that counts (`NGramDrafter` has neither, and stays quiet)."""
     real = sb.make_spec
 
-    def with_counters(kind, k, model, warn=lambda msg: None, draft_model=None):
-        drafter, controller = real(kind, k, model, warn, draft_model)
+    def with_counters(kind, k, model, warn=lambda msg: None, draft_model=None, adaptive=True):
+        drafter, controller = real(kind, k, model, warn, draft_model, adaptive=adaptive)
         drafter.steps, drafter.desync = 42, 3
         return drafter, controller
 
@@ -202,6 +202,62 @@ def test_a_prompt_longer_than_the_context_is_skipped_by_every_rank(bench, capsys
     assert code == 1, "nothing was measured"
 
 
+# ---- the adaptive arm (plan S34 step 4) ----
+
+def test_without_the_flag_the_run_is_the_pinned_arm_of_s32_and_s33(bench, capsys):
+    """`--spec-k` stays a pinned k unless asked: the two rows of the S34 table are the same
+    drafter with and without the rule, so the old arm must not silently become adaptive."""
+    code, doc = _run(bench)
+    assert doc["spec_adaptive"] is False and doc["spec_k"] == 3
+    assert all("k_mean" not in r for r in doc["prompts"]), "one k, nothing to average"
+    assert "ngram k=3" in capsys.readouterr().out
+
+
+def test_the_adaptive_arm_reports_the_k_it_used_on_each_prompt(bench, capsys):
+    """The sheet's table is speedup **and** the mean k per prompt: the claim is that the depth
+    follows the text, and a row that cannot say which k it ran at cannot show that."""
+    code, doc = _run(bench, ["--adaptive"])
+    assert code == 0
+    assert doc["spec_adaptive"] is True
+    assert doc["spec_k"] == 3, "--spec-k is the ceiling the controller may ask for"
+    out = capsys.readouterr().out
+    assert "ngram adaptive k<=3" in out, "the arm says which rule it ran, not a cold-start k"
+    for r in doc["prompts"]:
+        lo, hi = r["k_range"]
+        assert 0 <= lo <= r["k_mean"] <= hi <= 3
+        assert lo <= r["k_mode"] <= hi
+        assert r["steps"] > 0, "these prompts repeat: the drafter still drafts"
+    assert "k per prompt" in out
+
+
+def test_the_adaptive_k_follows_the_text_not_the_option(bench, capsys, monkeypatch):
+    """One pair for the whole bench, and a per-prompt delta: if the counters were read
+    cumulative the second prompt would report the first one's history too, and the table
+    would look like the controller had read the whole run before answering."""
+    seen = []
+    real = sb._mean_k
+
+    def spy(asked, slept):
+        seen.append(list(asked))
+        return real(asked, slept)
+
+    monkeypatch.setattr(sb, "_mean_k", spy)
+    assert _run(bench, ["--adaptive", "--max-tokens", "24"])[0] == 0
+    assert len(seen) == 2 and seen[1] != [0] * len(seen[1])
+    assert sum(seen[0]) <= 24 and sum(seen[1]) <= 24, "a prompt cannot ask more cycles than it has tokens"
+
+
+def test_the_sleep_is_part_of_the_k_of_a_prompt():
+    """k = 0 is in the average or a drafter that correctly gave up on a text reads as k = 1,
+    which is the difference between "it stopped proposing" and "it proposed the cheapest"."""
+    assert sb._mean_k([0, 0, 0], 10) == (0.0, 0, [0, 0])
+    assert sb._mean_k([2, 1], 0) == (1.33, 1, [1, 2])
+    assert sb._mean_k([], 0) == (None, None, []), "nothing ran: no k to claim"
+    # the range spans the holes (k = 3 was never asked for) and includes the sleep: it is what
+    # the table says about the arm, not about the average
+    assert sb._mean_k([0, 1, 0, 3], 1) == (2.8, 4, [0, 4])
+
+
 # ---- the timing helper ----
 
 def test_the_warmup_runs_the_same_thing_and_is_discarded():
@@ -230,6 +286,19 @@ def _rec(name, **kw):
          "first_diff": None, "gap": None}
     r.update(kw)
     return r
+
+
+def test_an_adaptive_summary_names_the_rule_instead_of_a_number(capsys):
+    """`summarize` takes an int for a pinned arm and the arm's name for an adaptive one: a
+    single k there would be the first cycle's cold-start guess printed as a result."""
+    r = _rec("a", k_mean=1.5, k_mode=2, k_range=[0, 3])
+    assert sb.summarize([r], "mtp", "adaptive k<=7", print) == 0
+    out = capsys.readouterr().out
+    assert "mtp adaptive k<=7 on 1 prompt" in out
+    assert "k per prompt a 1.5 (2)" in out
+    assert "k=adaptive" not in out
+    assert sb.summarize([_rec("a")], "ngram", 3, print) == 0
+    assert "ngram k=3 on 1 prompt" in capsys.readouterr().out
 
 
 def test_a_different_token_is_forgiven_only_as_c12_says(capsys):
@@ -415,10 +484,11 @@ class _Dr:
         return t
 
 
-def _mtp(kind, k, model, warn=lambda msg: None, draft_model=None):
+def _mtp(kind, k, model, warn=lambda msg: None, draft_model=None, adaptive=True):
     """`--spec mtp` with the fake head: `make_spec` would ask the target's architecture
-    for a head file, and the fake model has no architecture to ask."""
-    return MTPDrafter(_Head(model, _Dr())), SpecController(k)
+    for a head file, and the fake model has no architecture to ask. The head is fake, the
+    controller is not -- `--profile` times the cycle the arm's controller will ask for."""
+    return MTPDrafter(_Head(model, _Dr())), SpecController(k, "mtp", adaptive)
 
 
 class _NoSession:

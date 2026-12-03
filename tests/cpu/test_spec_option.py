@@ -72,7 +72,11 @@ def test_ngram_builds_a_drafter_and_a_controller():
     notes: list[str] = []
     drafter, controller = make_spec("ngram", 3, FakeModel(), notes.append)
     assert isinstance(drafter, NGramDrafter) and isinstance(controller, SpecController)
-    assert controller.k() == 3, "the k the user asked for, not one invented for them"
+    # S34: `--spec-k` is a **cap** now, the adaptive controller asks for less on its own; the k
+    # the user asked for is what it may never go past, and is still what a pinned one asks for
+    assert controller.k_max == 3, "the k the user asked for, not one invented for them"
+    assert controller.adaptive, "an option given a k is a cap, since S34 the controller is adaptive"
+    assert controller.drafter == "ngram", "the price of a proposal is the drafter's"
     assert notes == []
 
 
@@ -85,8 +89,11 @@ def test_ngram_builds_a_drafter_and_a_controller():
     (_Room4(), 1, 1),
 ])
 def test_k_never_asks_for_more_rows_than_verify_can_take(model, wanted, got):
+    """On the cap, not on the k of the next cycle: since S34 the controller asks for less than
+    the cap on its own, so what `--spec-k` is guaranteed to is that no block is wider than
+    `verify` can take -- which is what the adaptive one inherits (`k()` never exceeds `k_max`)."""
     _, controller = make_spec("ngram", wanted, model)
-    assert controller.k() == got
+    assert controller.k_max == got
 
 
 @pytest.mark.parametrize("model", [_NoVerify(), _Half(), _Old()])
@@ -188,7 +195,8 @@ def test_mtp_loads_the_head_of_the_target_and_wraps_it(heads):
     model = _Gemma()
     drafter, controller = make_spec("mtp", 3, model)
     assert isinstance(drafter, MTPDrafter) and drafter.model is model
-    assert isinstance(controller, SpecController) and controller.k() == 3
+    assert isinstance(controller, SpecController) and controller.k_max == 3
+    assert controller.drafter == "mtp", "the head's proposal is priced differently from an n-gram's"
     assert heads == [(None, model, None)], "the option's path, the target, once"
 
 
@@ -203,6 +211,10 @@ def test_mtp_still_respects_what_verify_can_take(heads):
         spec_max = 4
 
     _, controller = make_spec("mtp", 9, _Room4())
+    assert controller.k_max == 3                            # 4 rows = the pending + 3 proposals
+    for _ in range(20):                                     # every proposal accepted: it climbs
+        assert controller.k() <= 3, "the cap holds cycle after cycle, however good the drafter is"
+        controller.update(3, 3)
     assert controller.k() == 3
 
 

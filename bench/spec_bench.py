@@ -306,9 +306,37 @@ def _control(model, sess, p, ids, max_tokens, stop_ids, modes, base, say) -> dic
     return out
 
 
+def _asked(controller) -> list[int]:
+    """How many times each k was asked for, as the controller counted it (index 0 is k = 1).
+    Empty for `off` and for a pinned controller, which was asked for one k only."""
+    return controller.tune()["choices"] if (controller is not None and controller.adaptive) else []
+
+
+def _mean_k(asked: list[int], slept: int) -> tuple[float | None, int | None, list[int]]:
+    """(mean k, most frequent k, [lowest, highest] k the prompt ran at), counting **cycles**.
+
+    A cycle is the unit because the cost table is in cycles: the sheet's question is which
+    depth the prompt was generated at, and k = 0 (a plain cycle, the sleep) has to be in the
+    average or a drafter that correctly gave up reads as k = 1. `slept` needs no new counter:
+    a speculative cycle emits its own token plus what it accepted, a plain one emits exactly
+    one, so `n_gen - accepted - blocks` is the number of plain cycles."""
+    used = ([(0, slept)] if slept else []) + [(k, n) for k, n in enumerate(asked, start=1) if n]
+    total = sum(n for _, n in used)
+    if not total:
+        return None, None, []
+    ks = [k for k, _ in used]
+    mean = sum(k * n for k, n in used) / total
+    mode = max(used, key=lambda kn: (kn[1], -kn[0]))[0]      # ties to the shallower k
+    return round(mean, 2), mode, [min(ks), max(ks)]
+
+
 def bench_one(model, tok, dev, sess_off, sess_on, controller, p, max_tokens, warmup,
               stop_ids, trace=False) -> dict:
-    """The two runs of one prompt and their C15 record."""
+    """The two runs of one prompt and their C15 record.
+
+    `k_mean`/`k_mode`/`k_range` are what the adaptive controller actually asked for on
+    **this** prompt (the S34 table: the point is that the depth follows the text, so a row of
+    the table that cannot say which k it ran at says nothing)."""
     ids = prompt_ids(tok, p)
     rec = {"name": p["name"], "n_prompt": len(ids)}
     # the room check is host-side and identical on every rank: nobody waits on a collective
@@ -317,10 +345,13 @@ def bench_one(model, tok, dev, sess_off, sess_on, controller, p, max_tokens, war
         return rec
     off_gen, t_off = _timed(lambda: sess_off.generate(ids, max_tokens, dict(GREEDY), stop_ids),
                             dev, warmup, reset=sess_off.reset)
+    asked0 = _asked(controller)
     before = controller.stats() if controller is not None else None
     on_gen, t_on = _timed(lambda: sess_on.generate(ids, max_tokens, dict(GREEDY), stop_ids),
                           dev, warmup, reset=sess_on.reset)
     after = controller.stats() if controller is not None else None
+    asked1 = _asked(controller)
+    asked = [b - a for a, b in zip(asked0, asked1)]
 
     tok_s_off = len(off_gen) / max(t_off, 1e-9)
     tok_s_on = len(on_gen) / max(t_on, 1e-9)
@@ -340,6 +371,9 @@ def bench_one(model, tok, dev, sess_off, sess_on, controller, p, max_tokens, war
     })
     rec["accept_rate"] = round(rec["accepted"] / rec["drafted"], 4) if rec["drafted"] else None
     rec["accepted_per_step"] = round(rec["accepted"] / rec["steps"], 3) if rec["steps"] else None
+    if asked:                             # empty for `off` and for a pinned k: there was one k
+        rec["k_mean"], rec["k_mode"], rec["k_range"] = _mean_k(
+            asked, max(len(on_gen) - rec["accepted"] - rec["steps"], 0))
     if diff is not None and trace:
         # the margin of the `off` path alone cannot tell a near tie from a bug once the
         # walks have drifted apart: read the two rows that decided it, and the drift
@@ -367,7 +401,12 @@ def summarize(recs, spec, k, say, control=None):
     """The summary line, the two goals read out loud (goals are not blocking) and the
     exit code: 1 when a prompt was not measured or its two answers differ in a way C12
     does not forgive (`c12_split` == "bug"). `control` maps a prompt name to the
-    `_control` result of that prompt."""
+    `_control` result of that prompt.
+
+    `k` is the pinned number, or the arm's name when the controller chose it (a str from
+    `main`: `adaptive k<=7`) -- an adaptive arm has no single k to print, and saying one
+    would be the cold-start guess dressed up as a result."""
+    k = f"k={k}" if isinstance(k, int) else k
     control = control or {}
     for r in recs:
         if r.get("too_long"):
@@ -400,13 +439,19 @@ def summarize(recs, spec, k, say, control=None):
     drafted = sum(r["drafted"] for r in got)
     accepted = sum(r["accepted"] for r in got)
     steps = sum(r["steps"] for r in got)
-    say(f"[spec_bench] {spec} k={k} on {len(got)} prompt: mean x{mean:.2f}"
+    say(f"[spec_bench] {spec} {k} on {len(got)} prompt: mean x{mean:.2f}"
         f"  worst x{worst['speedup']:.2f} ({worst['name']})"
         f"  identical {len(same)}/{len(got)}"
         f"  accepted {accepted}/{drafted}"
         f" ({accepted / max(drafted, 1):.1%}) in {steps} steps"
         f"  = {sum(r['accepted'] / r['steps'] for r in got if r['steps']) / max(1, len(got)):.2f}"
         f" accepted tokens/step", flush=True)
+    with_k = [r for r in got if r.get("k_mean") is not None]
+    if with_k:               # the adaptive arm: which depth each prompt was generated at,
+        # counted in cycles and including the sleep, so a drafter that correctly gave up on a
+        # prompt says so (k_mean 0.0) instead of hiding behind the retries at k=1
+        say("[spec_bench] k per prompt " +
+            "  ".join(f"{r['name']} {r['k_mean']} ({r['k_mode']})" for r in with_k), flush=True)
     say(f"[spec_bench] goals: mean >= {MEAN_GOAL:.2f}x -> {'yes' if mean >= MEAN_GOAL else 'no'},"
         f" no prompt below {WORST_GOAL:.2f}x ->"
         f" {'yes' if worst['speedup'] >= WORST_GOAL else 'no (' + worst['name'] + ')'}",
@@ -649,8 +694,17 @@ def main(argv=None) -> int:
     ap.add_argument("-m", "--model", required=True, help="GGUF file (first shard if split)")
     ap.add_argument("--spec", choices=SPEC_KINDS_ON, default="ngram",
                     help="the drafter to measure against the plain loop (C15 always runs both)")
-    ap.add_argument("--spec-k", type=int, default=3,
-                    help="tokens proposed per step (default 3, as in the CLI and the server)")
+    ap.add_argument("--spec-k", type=int, default=3, metavar="N",
+                    help="tokens proposed per step, pinned to that number: 3 is the depth the"
+                         " S32-S33 arms ran at, and with --adaptive it becomes the ceiling the"
+                         " controller may ask for instead. Below 1 it proposes nothing, which"
+                         " is --spec off with extra steps, so it warns and turns speculation off")
+    ap.add_argument("--adaptive", action="store_true",
+                    help="let the controller choose k (S34 step 3): it asks for the depth the "
+                         "acceptance of the text pays for and stops proposing where proposing "
+                         "costs more than it brings. Without it --spec-k is a pinned k, the arm "
+                         "S32 and S33 measured, and the two rows of the table are the same "
+                         "drafter with and without the rule")
     ap.add_argument("--spec-draft-model", default=None,
                     help="nextn head GGUF for --spec mtp (default: the head file of the "
                          "target's architecture, an error if it is not there)")
@@ -697,7 +751,7 @@ def main(argv=None) -> int:
     # record can report the deltas of its own prompt (this is what the chat/server build)
     drafter, controller = make_spec(args.spec, args.spec_k, model,
                                     lambda msg: say(f"[spec_bench] {msg}"),
-                                    args.spec_draft_model)
+                                    args.spec_draft_model, adaptive=args.adaptive)
     if drafter is None:
         say(f"[spec_bench] --spec {args.spec} is not available on this model"
             f" (spec_max {getattr(model, 'spec_max', 0)}): nothing to measure")
@@ -712,8 +766,12 @@ def main(argv=None) -> int:
         else:                       # asked by name on every rank: the ranks step the same way
             head.fast, head.use_graph = HEAD_MODES[args.head]
             head_path = args.head
+    # how the arm is named, in the one line that says what the run measured. `controller.k()`
+    # would be a cold-start answer on the adaptive arm (its first cycle has no evidence yet),
+    # and the k of that arm is not a number: it is the ceiling and the rule.
+    arm = (f"adaptive k<={controller.k_max}" if controller.adaptive else f"k={controller.k_max}")
     say(f"[{tag}] {args.decode}, ctx {args.ctx}, max_tokens {args.max_tokens},"
-        f" spec {args.spec} k={controller.k()}, head {head_path}, warmup {args.warmup}",
+        f" spec {args.spec} {arm}, head {head_path}, warmup {args.warmup}",
         flush=True)
 
     if args.profile:
@@ -778,11 +836,12 @@ def main(argv=None) -> int:
                                         f"spec_bench_{tag}.json")
     if tp.is_main:
         with open(out_path, "w", encoding="utf-8") as f:
-            json.dump({"model": tag, "spec": args.spec, "spec_k": controller.k(),
+            json.dump({"model": tag, "spec": args.spec, "spec_k": controller.k_max,
+                       "spec_adaptive": controller.adaptive,   # k_max is a ceiling, not the k
                        "decode": args.decode, "ctx": args.ctx, "warmup": args.warmup,
                        "max_tokens": args.max_tokens, "greedy": GREEDY, "prompts": recs,
                        "control": control}, f)
-    code = summarize(recs, args.spec, controller.k(), say, control)
+    code = summarize(recs, args.spec, arm, say, control)
     if tp.is_main:
         say(f"[spec_bench] wrote {out_path}", flush=True)
     tp.close()

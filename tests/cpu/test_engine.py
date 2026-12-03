@@ -123,7 +123,9 @@ class GreedyDrafter:
 
 def test_engine_hands_the_drafter_and_controller_to_its_session():
     m = FakeModel()
-    drafter, controller = GreedyDrafter(), SpecController(2)
+    # pinned to k = 2: the contract this tests is that the engine hands the controller to its
+    # session and asks it for the block size, so the k has to be the one that was given
+    drafter, controller = GreedyDrafter(), SpecController(2, adaptive=False)
     e = Engine(m, FakeTok(), drafter=drafter, controller=controller)
     assert e.session.drafter is drafter and e.session.controller is controller
     assert e.session.controller.k() == 2                        # asked for, not invented

@@ -103,14 +103,21 @@ class RandomDrafter:
 
 
 def run_both(ids, max_tokens, sampling, stop_ids=(), stop_strings=(), drafter=None, k=7):
-    """(reference model, reference session, speculative model, speculative session)."""
+    """(reference model, reference session, speculative model, speculative session).
+
+    The controller is pinned to one `k` (`adaptive=False`): what this harness compares is the
+    engine's arithmetic against the plain loop's, block after block, and several tests below
+    read the block sizes back to prove it. The adaptive controller chooses its own k and stops
+    proposing when the text is hopeless, so its sizes are the subject of
+    `test_spec_controller.py`, which runs the same loop with the adaptation on."""
     ref_model = FakeModel()
     ref = Session(ref_model, FakeTok())
     ref_draws = Counting(**sampling)
     out_ref = ref.generate(ids, max_tokens, ref_draws, stop_ids, stop_strings)
 
     model = FakeModel()
-    spec = Session(model, FakeTok(), drafter() if drafter else None, SpecController(k))
+    spec = Session(model, FakeTok(), drafter() if drafter else None,
+                   SpecController(k, adaptive=False))
     draws = Counting(**sampling)
     out = spec.generate(ids, max_tokens, draws, stop_ids, stop_strings)
 
@@ -267,7 +274,8 @@ def test_the_drafter_module_imports_nothing_but_torch_and_the_heads_it_offers():
 
 # --------------------------------------------------------------- SpecController
 def test_controller_k_and_counters():
-    c = SpecController(3)
+    """The old contract: asked for a fixed k, the controller is the counter C15 printed."""
+    c = SpecController(3, adaptive=False)
     assert c.k() == 3
     c.update(3, 2)
     c.update(3, 0)
@@ -275,12 +283,27 @@ def test_controller_k_and_counters():
     assert SpecController(1).stats()["accept_rate"] == 0.0          # no division by zero
 
 
-def test_controller_is_a_pure_counter():
+def test_a_pinned_controller_never_stops_proposing():
+    """`adaptive=False` is what the report's fixed-k arms run on, so it must not read the
+    evidence at all: zero acceptances for as long as you like leaves k where it was."""
+    c = SpecController(5, adaptive=False)
+    for _ in range(100):
+        assert c.k() == 5
+        c.update(5, 0)
+    assert c.stats()["blocks"] == 100 and c.gain == 1.0
+
+
+def test_two_controllers_fed_the_same_cycles_choose_the_same_ks():
+    """3.4 rule 2, the trap of this section: the two ranks call `k()` on their own and must
+    agree, so everything the choice reads is a counter fed by `update`. Two controllers driven
+    by the same cycles answer the same answer every time, window and sleep included, which is
+    the cheapest way to prove no clock and no device read crept in."""
     a, b = SpecController(4), SpecController(4)
-    for drafted, accepted in ((4, 1), (4, 4), (2, 0)):
+    for drafted, accepted in ((4, 1), (4, 4), (2, 0), (1, 1), (4, 0), (3, 2)):
+        assert a.k() == b.k()
         a.update(drafted, accepted)
         b.update(drafted, accepted)
-    assert a.stats() == b.stats() and a.k() == b.k() == 4
+    assert a.stats() == b.stats() and a.tune()["rates"] == b.tune()["rates"]
 
 
 def test_controller_rejects_k_below_one():
@@ -457,7 +480,7 @@ def test_context_nearly_full_keeps_the_model_inside():
     out_ref = ref.generate([1, 2, 3], 9, Counting(**GREEDY), {0})
     model = FakeModel()
     model.max_ctx = 12
-    s = Session(model, FakeTok(), AlwaysRight(), SpecController(7))
+    s = Session(model, FakeTok(), AlwaysRight(), SpecController(7, adaptive=False))
     out = s.generate([1, 2, 3], 9, Counting(**GREEDY), {0})
     assert out == out_ref and s.tokens == ref.tokens == model.ctx
     assert model.n_past == 12 == model.max_ctx                      # no 13th token fed
@@ -483,7 +506,7 @@ def test_second_generate_reuses_the_prefix():
     ids = [1, 2, 3, 1, 2, 3]
     d = NGramDrafter()
     model = FakeModel()
-    s = Session(model, FakeTok(), d, SpecController(4))
+    s = Session(model, FakeTok(), d, SpecController(4, adaptive=False))
     out = s.generate(ids, 4, dict(GREEDY), {0})
     assert out == [1, 2, 4, 8]                        # the plain loop's stream
     assert model.verify_sizes == [4]                  # the drafter had something to say
@@ -505,7 +528,7 @@ def test_second_generate_reuses_the_prefix():
 
 def test_reset_clears_the_loop_state():
     model = FakeModel()
-    s = Session(model, FakeTok(), AlwaysRight(), SpecController(3))
+    s = Session(model, FakeTok(), AlwaysRight(), SpecController(3, adaptive=False))
     s.generate([1, 2, 3], 4, dict(GREEDY), {0})
     assert model.verify_sizes == [4]
     s.reset()
@@ -523,9 +546,17 @@ def test_a_model_without_verify_keeps_the_plain_loop():
     assert Session(FakeModel(), FakeTok()).controller is None       # no drafter at all
 
 
-def test_default_controller_asks_for_the_longest_block():
+def test_default_controller_is_the_adaptive_one_capped_at_the_longest_block():
+    """The controller a session builds for itself (a drafter, no controller argument) is the
+    adaptive one since S34, capped at `spec_max - 1` because that is the widest block `verify`
+    can take. The cap is a ceiling, not the k: a cold controller asks for the cheapest block,
+    and after a turn of drafts the model agreed with it asks for a deeper one -- still short of
+    the cap, because where the gain stops paying is `test_spec_controller.py`'s subject."""
     s = Session(FakeModel(), FakeTok(), AlwaysRight())
-    assert s.controller.k() == FakeModel.spec_max - 1
+    assert s.controller.adaptive and s.controller.k_max == FakeModel.spec_max - 1
+    assert s.controller.k() == 1                            # no evidence yet: the cheapest block
+    s.generate([1, 2, 3], 20, dict(GREEDY), {0})
+    assert 1 < s.controller.k() < s.controller.k_max, s.controller.k()
     _, _, model, spec = run_both([1, 2, 3], 20, GREEDY, {0}, (), AlwaysRight, k=7)
     assert model.verify_sizes == [8, 8, 4]          # 8 = the 7 proposals + the pending token,
     assert spec.controller.stats()["blocks"] == 3   # 4 where only three tokens were missing
