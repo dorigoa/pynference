@@ -1,0 +1,471 @@
+== start 22:47:57 (deadline 00:35:57)
+[env] torch 2.15.0+xpu xpu devices 2
+-- cpu gate start 22:47:59
+== cpu gate exit 0 (22:49:00)
+1042 passed, 53 skipped, 4 warnings in 60.89s (0:01:00)
+== prompts exit 0 (22:49:00): prompts: code-write:495 code-edit:1822 summarize:2530 chat-it:323 chat-en:334 json-extract:584 diag: code-write code-edit prompts-nothink: count30:97 translate:110 jsonline:83 square-fn:93 capital:63 
+== llama-server --version: version: 1.1.0-dev (build 12774, commit 171527522) built with IntelLLVM 2026.2.0 for Linux x86_64 
+-- diag diag-mtp-k3 start 22:49:01 (timeout 420)
+== diag diag-mtp-k3 exit 124 (22:56:04)
+[spec_bench] prompts from results/jobs/S36-3/prompts-diag.json: ['code-write', 'code-edit']
+[spec_bench] prompts from results/jobs/S36-3/prompts-diag.json: ['code-write', 'code-edit']
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 32, spec mtp k=3, head auto, warmup 0
+[spec_bench] watch every 60s (stacks after two ticks without motion)
+[spec_bench]   encode [code-write] t+0s
+[spec_bench]   off run [code-write] t+0s
+[spec_bench]   on run [code-write] t+24s
+[spec_bench] watch: [code-write] on run t+60s (36s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 121
+[spec_bench] watch: [code-write] on run t+120s (96s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: [code-write] on run t+180s (156s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: [code-write] on run t+240s (216s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on run [code-write] for 120s -> stacks
+  File "/home/alvise/pynference/bench/spec_bench.py", line 213 in loop
+  File "/home/alvise/pynference/bench/spec_bench.py", line 213 in loop
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line "/home/alvise/miniforge3/lib/python3.13/threading.py", line 995 in run
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line   File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1015 in _bootstrap
+  File "/home/alvise/pynference/pynference/sampling.py", line   File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1015 in _bootstrap
+  File "/home/alvise/pynference/pynference/sampling.py", line 20 in sample
+  File "/home/alvise/pynference/pynference/sampling.py", line 49 in __call__
+  File "/home/alvise/pynference/pynference/engine.py", line 20 in sample
+  File "/home/alvise/pynference/pynference/sampling.py", line 49175 in  in __call___generate_spec
+  File   File ""/home/alvise/pynference/pynference/engine.py/home/alvise/pynference/pynference/engine.py"", line , line 75 in generate
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in <lambda>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 130 in _timed
+  File "/home/alvise/pynference/bench/spec_bench.py", line 175 in _generate_spec
+  File "/home/alvise/pynference/pynference/engine.py", line 445 in bench_one
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in <lambda>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 130 in _timed
+  File "/home/alvise/pynference/bench/spec_bench.py", line   File "/home/alvise/pynference/bench/spec_bench.py", line 445 in bench_one
+  File "/home/alvise/pynference/bench/spec_bench.py", line 953 in main
+  File "/home/alvise/pynference/bench/spec_bench.py", line 996 in <module>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 996 in <module>
+[spec_bench] watch: [code-write] on run t+300s (276s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125Current thread 0x
+[spec_bench] watch: STUCK in on run [code-write] for 180s -> stacks  File 
+  File "953/home/alvise/pynference/bench/spec_bench.py in "main, line 
+  File "953/home/alvise/pynference/bench/spec_bench.py in "main, line 
+[spec_bench] watch: [code-write] on run t+360s (336s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125Current thread 0x
+  File [spec_bench] watch: STUCK in on run [code-write] for 240s -> stacks"
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 995Current thread 0x in 00007dcee185b6c0run (most recent call first):
+  File   File ""/home/alvise/pynference/bench/spec_bench.py", line 213 in loop
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 995 in /home/alvise/miniforge3/lib/python3.13/threading.pyrun
+  File "", line /home/alvise/miniforge3/lib/python3.13/threading.py"1044, line  in 1044_bootstrap_inner in 
+/home/alvise/pynference/bench/spec_bench.py  File "", line /home/alvise/pynference/bench/spec_bench.py445" in , line <lambda>445
+/home/alvise/pynference/bench/spec_bench.py  File "", line /home/alvise/pynference/bench/spec_bench.py130" in , line _timed130
+/home/alvise/pynference/bench/spec_bench.py  File "", line /home/alvise/pynference/bench/spec_bench.py445" in , line bench_one
+Traceback (most recent call last):
+  File "/home/alvise/pynference/.venv/bin/torchrun", line 6, in <module>
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/errors/__init__.py", line 384, in wrapper
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/run.py", line 1138, in main
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/run.py", line 1129, in run
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+-- diag diag-ngram-k3 start 22:56:04 (timeout 420)
+== diag diag-ngram-k3 exit 124 (23:03:07)
+  File "/home/alvise/pynference/pynference/engine.py", line 175 in _generate_spec
+  File "/home/alvise/pynference/pynference/engine.py", line 75 in generate
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in <lambda>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 130 in _timed
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in bench_one
+  File "/home/alvise/pynference/bench/spec_bench.py", line 953 in main
+  File "/home/alvise/pynference/bench/spec_bench.py", line 996 in <module>
+[spec_bench] watch: [code-write] on run t+240s (219s in this phase), SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on run [code-write] for 180s -> stacks
+  File "/home/alvise/pynference/bench/spec_bench.py", line 213 in loop
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 995 in run
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1015 in _bootstrap
+  File "/home/alvise/pynference/pynference/sampling.py", line 20 in sample
+  File "/home/alvise/pynference/pynference/sampling.py", line 49 in __call__
+  File "/home/alvise/pynference/pynference/engine.py", line 175 in _generate_spec
+  File "/home/alvise/pynference/pynference/engine.py", line 75 in generate
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in <lambda>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 130 in _timed
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in bench_one
+  File "/home/alvise/pynference/bench/spec_bench.py", line 953 in main
+  File "/home/alvise/pynference/bench/spec_bench.py", line 996 in <module>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 213 in loop
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 995 in run
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1015 in _bootstrap
+  File "/home/alvise/pynference/pynference/sampling.py", line 20 in sample
+  File "/home/alvise/pynference/pynference/sampling.py", line 49 in __call__
+  File "/home/alvise/pynference/pynference/engine.py", line 175 in _generate_spec
+  File "/home/alvise/pynference/pynference/engine.py", line 75 in generate
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in <lambda>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 130 in _timed
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in bench_one
+  File "/home/alvise/pynference/bench/spec_bench.py", line 953 in main
+  File "/home/alvise/pynference/bench/spec_bench.py", line 996 in <module>
+[spec_bench] watch: [code-write] on run t+300s (279s in this phase), SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on run [code-write] for 240s -> stacks
+  File "/home/alvise/pynference/bench/spec_bench.py", line 213 in loop
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 995 in run
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1015 in _bootstrap
+  File "/home/alvise/pynference/pynference/sampling.py", line 20 in sample
+  File "/home/alvise/pynference/pynference/sampling.py", line 49 in __call__
+  File "/home/alvise/pynference/pynference/engine.py", line 175 in _generate_spec
+  File "/home/alvise/pynference/pynference/engine.py", line 75 in generate
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in <lambda>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 130 in _timed
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in bench_one
+  File "/home/alvise/pynference/bench/spec_bench.py", line 953 in main
+  File "/home/alvise/pynference/bench/spec_bench.py", line 996 in <module>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 213 in loop
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 995 in run
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1015 in _bootstrap
+  File "/home/alvise/pynference/pynference/sampling.py", line 20 in sample
+  File "/home/alvise/pynference/pynference/sampling.py", line 49 in __call__
+  File "/home/alvise/pynference/pynference/engine.py", line 175 in _generate_spec
+  File "/home/alvise/pynference/pynference/engine.py", line 75 in generate
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in <lambda>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 130 in _timed
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in bench_one
+  File "/home/alvise/pynference/bench/spec_bench.py", line 953 in main
+  File "/home/alvise/pynference/bench/spec_bench.py", line 996 in <module>
+[spec_bench] watch: [code-write] on run t+360s (339s in this phase), SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on run [code-write] for 300s -> stacks
+  File "/home/alvise/pynference/bench/spec_bench.py", line 213 in loop
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 995 in run
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1044 in _bootstrap_inner
+  File "/home/alvise/miniforge3/lib/python3.13/threading.py", line 1015 in _bootstrap
+  File "/home/alvise/pynference/pynference/sampling.py", line 20 in sample
+  File "/home/alvise/pynference/pynference/sampling.py", line 49 in __call__
+  File "/home/alvise/pynference/pynference/engine.py", line 175 in _generate_spec
+  File "/home/alvise/pynference/pynference/engine.py", line 75 in generate
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in <lambda>
+  File "/home/alvise/pynference/bench/spec_bench.py", line 130 in _timed
+  File "/home/alvise/pynference/bench/spec_bench.py", line 445 in bench_one
+  File "/home/alvise/pynference/bench/spec_bench.py", line 953 in main
+  File "/home/alvise/pynference/bench/spec_bench.py", line 996 in <module>
+Traceback (most recent call last):
+  File "/home/alvise/pynference/.venv/bin/torchrun", line 6, in <module>
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/errors/__init__.py", line 384, in wrapper
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/run.py", line 1138, in main
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/run.py", line 1129, in run
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 76, in _terminate_process_handler
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+-- diag-mtp-k3 rosso (124, 23:03:07): terza via, la stessa cosa con --decode torch
+   (in S36-1 morivano sia graph --mtp-k3-- sia fused --mtp-k3-fused--)
+-- diag diag-mtp-k3-torch start 23:03:07 (timeout 420)
+== diag diag-mtp-k3-torch exit 124 (23:10:08)
+[spec_bench] prompts from results/jobs/S36-3/prompts-diag.json: ['code-write', 'code-edit'][spec_bench] prompts from results/jobs/S36-3/prompts-diag.json: ['code-write', 'code-edit']
+[Qwen3.8-27B-Q8_0] torch, ctx 1024, max_tokens 32, spec mtp k=3, head auto, warmup 0
+[spec_bench] watch every 60s (stacks after two ticks without motion)
+[spec_bench]   encode [code-write] t+0s
+[spec_bench]   off run [code-write] t+0s
+[spec_bench]   on run [code-write] t+26s
+[spec_bench] watch: [code-write] on run t+60s (34s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: [code-write] on run t+120s (94s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: [code-write] on run t+180s (154s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125Current thread 0x
+[spec_bench] watch: STUCK in on run [code-write] for 120s -> stacks
+  File "/home/alvise/pynference/bench/spec_bench.py", line Current thread 0x21300007ebba753d6c0 in  (most recent call first):
+  File   File ""/home/alvise/pynference/bench/spec_bench.py/home/alvise/miniforge3/lib/python3.13/threading.py"", line , line 213995 in  in looprun
+  File   File ""/home/alvise/miniforge3/lib/python3.13/threading.py/home/alvise/miniforge3/lib/python3.13/threading.py"", line , line 9951044 in  in run_bootstrap_inner
+  File   File ""/home/alvise/miniforge3/lib/python3.13/threading.py/home/alvise/miniforge3/lib/python3.13/threading.py"", line , line 10441015 in  in _bootstrap_inner_bootstrap
+  File   File ""/home/alvise/pynference/pynference/sampling.py/home/alvise/pynference/pynference/sampling.py"", line , line 2049 in  in sample__call__
+  File   File ""/home/alvise/pynference/pynference/sampling.py/home/alvise/pynference/pynference/engine.py"", line , line 49 in 175__call__ in 
+  File   File ""/home/alvise/pynference/pynference/engine.py/home/alvise/pynference/bench/spec_bench.py"", line , line 75445 in  in generate<lambda>
+/home/alvise/pynference/bench/spec_bench.py  File "", line /home/alvise/pynference/bench/spec_bench.py", line 996953 in  in <module>main
+  File "/home/alvise/pynference/bench/spec_bench.py", line 996 in <module>
+[spec_bench] watch: [code-write] on run t+240s (214s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125Current thread 0x
+[spec_bench] watch: STUCK in on run [code-write] for 180s -> stacks  File 
+  File "953/home/alvise/pynference/bench/spec_bench.py in "main, line 
+  File "953/home/alvise/pynference/bench/spec_bench.py in "main, line 
+[spec_bench] watch: [code-write] on run t+300s (274s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125Current thread 0x
+[spec_bench] watch: STUCK in on run [code-write] for 240s -> stacks  File 
+, line   File "175/home/alvise/pynference/pynference/engine.py in "_generate_spec, line 
+  File "/home/alvise/pynference/bench/spec_bench.py"953, line  in main
+  File "953/home/alvise/pynference/bench/spec_bench.py in "main, line 
+  File "996/home/alvise/pynference/bench/spec_bench.py in "<module>, line 
+[spec_bench] watch: [code-write] on run t+360s (334s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125Current thread 0x
+[spec_bench] watch: STUCK in on run [code-write] for 300s -> stacks  File 
+  File "953/home/alvise/pynference/bench/spec_bench.py in "main, line 
+  File "953/home/alvise/pynference/bench/spec_bench.py in "main, line 
+  File "996/home/alvise/pynference/bench/spec_bench.py in "<module>, line 
+Traceback (most recent call last):
+  File "/home/alvise/pynference/.venv/bin/torchrun", line 6, in <module>
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/errors/__init__.py", line 384, in wrapper
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/run.py", line 1138, in main
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/run.py", line 1129, in run
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 85, in _terminate_process_handler
+  File "/home/alvise/miniforge3/lib/python3.13/enum.py", line 696, in __call__
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+== diag-mtp-k3-torch exit 124
+-- spec_bench mtp-k3 start 23:10:08 (timeout 1500)
+== spec_bench mtp-k3 try 1 exit 1 (23:11:54, +23m)
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 256, spec mtp k=3, head auto, warmup 1
+[spec_bench] watch every 120s (stacks after two ticks without motion)
+[spec_bench]   encode [code-write] t+0s
+[spec_bench]   off warmup [code-write] t+0s
+[spec_bench]   off run [code-write] t+27s
+[spec_bench]   on warmup [code-write] t+35s
+[rank0]: Traceback (most recent call last):
+[rank0]: RuntimeError: level_zero backend failed with error: 40 (UR_RESULT_ERROR_OUT_OF_RESOURCES)
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+bench/spec_bench.py FAILED
+------------------------------------------------------------
+Failures:
+[1]:
+  time      : 2026-12-03_23:11:54
+  host      : ubuntu
+  rank      : 1 (local_rank: 1)
+  exitcode  : -15 (pid: 351228)  (SIGTERM)
+  error_file: <N/A>
+  traceback : Signal 15 (SIGTERM) received by PID 351228
+------------------------------------------------------------
+Root Cause (first observed failure):
+[0]:
+  time      : 2026-12-03_23:11:53
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 351227) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+!! firma di trasporto (S31/S33-2): niente misurato, ritento una volta (23:11:54)
+-- spec_bench mtp-k3 start 23:11:54 (timeout 1500)
+== spec_bench mtp-k3 try 2 exit 124 (23:36:55, +48m)
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 256, spec mtp k=3, head auto, warmup 1
+[spec_bench] watch every 120s (stacks after two ticks without motion)
+[spec_bench]   encode [code-write] t+0s
+[spec_bench]   off warmup [code-write] t+0s
+[spec_bench]   off run [code-write] t+26s
+[spec_bench]   on warmup [code-write] t+35s
+[rank1]: Traceback (most recent call last):
+[rank1]: RuntimeError: level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)
+[rank0]: Traceback (most recent call last):
+[rank0]: RuntimeError: level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)
+Traceback (most recent call last):
+    )(*cmd_args)
+    ~^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+    return launch_agent(
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+    result = agent.run()
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 351858 got signal: 15
+!! firma di trasporto (S31/S33-2): niente misurato, ritento una volta (23:36:55)
+!! braccio mtp-k3 rosso
+-- spec_bench mtp-adaptive-k3 start 23:36:55 (timeout 1500)
+== spec_bench mtp-adaptive-k3 try 1 exit 124 (00:01:56, +73m)
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 256, spec mtp adaptive k<=3, head auto, warmup 1
+[spec_bench] watch every 120s (stacks after two ticks without motion)
+[spec_bench]   encode [code-write] t+0s
+[spec_bench]   off warmup [code-write] t+0s
+[spec_bench]   off run [code-write] t+25s
+[spec_bench]   on warmup [code-write] t+33s
+[spec_bench] watch: [code-write] on warmup t+120s (87s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127
+[spec_bench] watch: [code-write] on warmup t+240s (207s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127
+[spec_bench] watch: [code-write] on warmup t+360s (327s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127
+[spec_bench] watch: STUCK in on warmup [code-write] for 240s -> stacks
+[spec_bench] watch: [code-write] on warmup t+480s (447s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127
+[spec_bench] watch: STUCK in on warmup [code-write] for 360s -> stacks
+[spec_bench] watch: [code-write] on warmup t+600s (567s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127
+[spec_bench] watch: STUCK in on warmup [code-write] for 480s -> stacks
+[spec_bench] watch: [code-write] on warmup t+720s (687s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127Current thread 0x
+[spec_bench] watch: STUCK in on warmup [code-write] for 600s -> stacks  File 
+[spec_bench] watch: [code-write] on warmup t+840s (807s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127Current thread 0x
+[spec_bench] watch: STUCK in on warmup [code-write] for 720s -> stacks  File 
+[spec_bench] watch: [code-write] on warmup t+960s (927s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127Current thread 0x
+[spec_bench] watch: STUCK in on warmup [code-write] for 840s -> stacks  File 
+[spec_bench] watch: [code-write] on warmup t+1080s (1047s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127Current thread 0x
+[spec_bench] watch: STUCK in on warmup [code-write] for 960s -> stacks  File 
+[spec_bench] watch: [code-write] on warmup t+1200s (1167s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127
+[spec_bench] watch: STUCK in on warmup [code-write] for 1080s -> stacks
+  File [spec_bench] watch: [code-write] on warmup t+1320s (1287s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127"
+Current thread 0x[spec_bench] watch: [code-write] on warmup t+1440s (1407s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 12700007d4b4cf3d6c0
+Traceback (most recent call last):
+    )(*cmd_args)
+    ~^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+    return launch_agent(
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+    result = agent.run()
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 353829 got signal: 15
+!! non e' la firma di trasporto: ritentare non servirebbe
+!! braccio mtp-adaptive-k3 rosso
+!! budget: ngram-k3 e i bracci che seguono saltano (00:01:56, restano 241s)
+-- headmem start 00:01:56
+== headmem exit 0 (00:02:12)
+[mem] ctx 8192 world 2: head kv (2, 2, 8192, 256) torch.float16 = 16.0 MB/rank (32.0 MB su 2 rank)
+[mem] target {"weights": 13631.6, "cache": 330.8, "scratch": 0.0, "spec": 0.0, "device_total": 13962.4} MB/rank
+[mem] device free 16.84 GB of 31.89 GB (head kv = 0.0484 of the target's cache)
+== table exit 1 (00:02:12)
+
+[tab] === i 6 prompt golden ===
+[tab] bracci senza JSON: ['mtp-k3', 'mtp-adaptive-k3', 'ngram-k3', 'mtp-adaptive-k7', 'mtp-k3-fused'] -> niente tabella per questi
+
+[tab] === i prompt senza ragionamento ===
+[tab] bracci senza JSON: ['mtp-k3-nothink'] -> niente tabella per questi
+!! la tabella non e' verde (bruchi MTP sotto 0,97x o mancanti)
+-- llama-server off start 00:02:12
+== up (00:02:27): llama-server up on 8091 
+== llama off exit 0 (00:03:40)
+[llama off] code-write: pred 256 tok/s 18.929080233764488 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] code-edit: pred 256 tok/s 18.74755868188047 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] summarize: pred 256 tok/s 18.688054595502553 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] chat-it: pred 256 tok/s 18.914388286430594 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] chat-en: pred 2 tok/s 18.673438900507918 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] json-extract: pred 256 tok/s 18.838574544904365 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] wrote llama-off.json
+== llama off exit 0 (00:03:40)
+-- llama-server on start 00:03:42
+== up (00:03:57): llama-server up on 8091 
+== llama on exit 0 (00:04:57)
+[llama on] code-write: pred 256 tok/s 23.86542595152623 draft 165.0/265.0 = 0.6226 in 89.0 steps per_pos {'0': 72.0, '1': 51.0, '2': 42.0}
+[llama on] code-edit: pred 256 tok/s 27.662289226916034 draft 178.0/229.0 = 0.7773 in 77.0 steps per_pos {'0': 66.0, '1': 61.0, '2': 51.0}
+[llama on] summarize: pred 256 tok/s 26.410017910134894 draft 174.0/242.0 = 0.719 in 81.0 steps per_pos {'0': 70.0, '1': 59.0, '2': 45.0}
+[llama on] chat-it: pred 6 tok/s 14.158650510702524 draft 2.0/9.0 = 0.2222 in 3.0 steps per_pos {'0': 2.0, '1': 0.0, '2': 0.0}
+[llama on] chat-en: pred 256 tok/s 18.810689369717977 draft 140.0/342.0 = 0.4094 in 114.0 steps per_pos {'0': 76.0, '1': 45.0, '2': 19.0}
+[llama on] json-extract: pred 256 tok/s 31.12616288260005 draft 186.0/204.0 = 0.9118 in 68.0 steps per_pos {'0': 66.0, '1': 62.0, '2': 58.0}
+[llama on] wrote llama-on.json
+== llama on exit 0 (00:04:57)
+== llama on-nothink exit 0 (00:05:25)
+[llama on-nothink] count30: pred 155 tok/s 31.644990875351816 draft 113.0/123.0 = 0.9187 in 41.0 steps per_pos {'0': 39.0, '1': 39.0, '2': 35.0}
+[llama on-nothink] translate: pred 256 tok/s 25.215782825461098 draft 169.0/255.0 = 0.6627 in 85.0 steps per_pos {'0': 63.0, '1': 58.0, '2': 48.0}
+[llama on-nothink] jsonline: pred 118 tok/s 24.743727940807926 draft 77.0/120.0 = 0.6417 in 40.0 steps per_pos {'0': 32.0, '1': 26.0, '2': 19.0}
+[llama on-nothink] square-fn: pred 92 tok/s 27.622766502022838 draft 63.0/84.0 = 0.75 in 28.0 steps per_pos {'0': 24.0, '1': 22.0, '2': 17.0}
+[llama on-nothink] capital: pred 65 tok/s 27.145881969705194 draft 44.0/60.0 = 0.7333 in 20.0 steps per_pos {'0': 18.0, '1': 16.0, '2': 10.0}
+[llama on-nothink] wrote llama-on-nothink.json
+0.28.388.956 I slot print_timing: id  0 | task 1 | draft acceptance = 0.62264 (  165 accepted /   265 generated), mean len =  2.85
+0.39.219.278 I slot print_timing: id  1 | task 96 | draft acceptance = 0.77729 (  178 accepted /   229 generated), mean len =  3.31
+0.50.748.722 I slot print_timing: id  2 | task 178 | draft acceptance = 0.71901 (  174 accepted /   242 generated), mean len =  3.15
+0.51.918.588 I slot print_timing: id  3 | task 265 | draft acceptance = 0.22222 (    2 accepted /     9 generated), mean len =  1.67
+1.06.158.186 I slot print_timing: id  0 | task 273 | draft acceptance = 0.40936 (  140 accepted /   342 generated), mean len =  2.23
+1.15.419.247 I slot print_timing: id  1 | task 393 | draft acceptance = 0.91176 (  186 accepted /   204 generated), mean len =  3.74
+1.20.784.424 I slot print_timing: id  2 | task 467 | draft acceptance = 0.91870 (  113 accepted /   123 generated), mean len =  3.76
+1.31.323.777 I slot print_timing: id  3 | task 513 | draft acceptance = 0.66275 (  169 accepted /   255 generated), mean len =  2.99
+1.36.471.188 I slot print_timing: id  0 | task 604 | draft acceptance = 0.64167 (   77 accepted /   120 generated), mean len =  2.92
+1.40.179.743 I slot print_timing: id  1 | task 649 | draft acceptance = 0.75000 (   63 accepted /    84 generated), mean len =  3.25
+1.42.935.750 I slot print_timing: id  2 | task 682 | draft acceptance = 0.73333 (   44 accepted /    60 generated), mean len =  3.20
+== compare exit 2 (00:05:27)
+[cmp golden] INCONCLUSIVE: mancano mtp-k3.json
+[cmp senza-ragionamento] INCONCLUSIVE: mancano mtp-k3-nothink.json
+!! il confronto di accettazione non è verde (rc=2)
+== regress qwen35-27b exit 0 (00:06:36)
+== regress qwen35-27b: ours --ref (fused) 00:05:27
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+== ours exit 0 (00:06:06)
+== regress qwen35-27b: ppl 00:06:06
+== ppl exit 0 (00:06:36)
+Final estimate: PPL = 1.0167 +/- 0.00624  (2040 scored tokens, 13.2s)
+chat-it: max |dp| 1.85e-05 over top-10
+chat-en: max |dp| 4.76e-05 over top-10
+code: max |dp| 2.33e-06 over top-10
+raw: max |dp| 6.70e-06 over top-10
+ppl: baseline 1.0167, now 1.0167, rel diff 0.000%
+PASS
+PASS
+== canary gemma4 exit 0 (00:08:36)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 10.8s)
+chat-it: max |dp| 0.00e+00 over top-10
+chat-en: max |dp| 0.00e+00 over top-10
+code: max |dp| 0.00e+00 over top-10
+raw: max |dp| 0.00e+00 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (00:19:29)
+267 passed, 7 skipped, 1 warning in 652.09s (0:10:52)
+ 00:19:29 up 14:49,  3 users,  load average: 1.88, 2.10, 2.45
+total 372
+-rw-rw-r-- 1 alvise alvise 12525 Dec  3 22:56 bench-diag-mtp-k3.log
+-rw-rw-r-- 1 alvise alvise 15228 Dec  3 23:10 bench-diag-mtp-k3-torch.log
+-rw-rw-r-- 1 alvise alvise 14831 Dec  3 23:03 bench-diag-ngram-k3.log
+-rw-rw-r-- 1 alvise alvise 29812 Dec  4 00:01 bench-mtp-adaptive-k3-1.log
+-rw-rw-r-- 1 alvise alvise 29812 Dec  4 00:01 bench-mtp-adaptive-k3.log
+-rw-rw-r-- 1 alvise alvise  9054 Dec  3 23:11 bench-mtp-k3-1.log
+-rw-rw-r-- 1 alvise alvise 10536 Dec  3 23:36 bench-mtp-k3-2.log
+-rw-rw-r-- 1 alvise alvise 10536 Dec  3 23:36 bench-mtp-k3.log
+-rw-rw-r-- 1 alvise alvise   819 Dec  4 00:08 canary.log
+-rw-rw-r-- 1 alvise alvise   114 Dec  4 00:05 compare.log
+-rw-rw-r-- 1 alvise alvise  5076 Dec  4 00:05 compare.py
+-rw-rw-r-- 1 alvise alvise  1015 Dec  4 00:02 headmem.log
+-rw-rw-r-- 1 alvise alvise  1118 Dec  4 00:01 headmem.py
+-rw-rw-r-- 1 alvise alvise     5 Dec  4 00:03 llama-off-chat-en.txt
+-rw-rw-r-- 1 alvise alvise   945 Dec  4 00:03 llama-off-chat-it.txt
+-rw-rw-r-- 1 alvise alvise  1092 Dec  4 00:02 llama-off-code-edit.txt
+-rw-rw-r-- 1 alvise alvise   924 Dec  4 00:02 llama-off-code-write.txt
+-rw-rw-r-- 1 alvise alvise  3501 Dec  4 00:02 llama-off-first-response.json
+-rw-rw-r-- 1 alvise alvise  2935 Dec  4 00:03 llama-off.json
+-rw-rw-r-- 1 alvise alvise   482 Dec  4 00:03 llama-off-json-extract.txt
+-rw-rw-r-- 1 alvise alvise   642 Dec  4 00:03 llama-off.log
+-rw-rw-r-- 1 alvise alvise   943 Dec  4 00:03 llama-off-summarize.txt
+-rw-rw-r-- 1 alvise alvise   930 Dec  4 00:04 llama-on-chat-en.txt
+-rw-rw-r-- 1 alvise alvise    11 Dec  4 00:04 llama-on-chat-it.txt
+-rw-rw-r-- 1 alvise alvise  1074 Dec  4 00:04 llama-on-code-edit.txt
+-rw-rw-r-- 1 alvise alvise  1003 Dec  4 00:04 llama-on-code-write.txt
+-rw-rw-r-- 1 alvise alvise  3594 Dec  4 00:04 llama-on-first-response.json
+-rw-rw-r-- 1 alvise alvise  3492 Dec  4 00:04 llama-on.json
+-rw-rw-r-- 1 alvise alvise   477 Dec  4 00:04 llama-on-json-extract.txt
+-rw-rw-r-- 1 alvise alvise   853 Dec  4 00:04 llama-on.log
+-rw-rw-r-- 1 alvise alvise   264 Dec  4 00:05 llama-on-nothink-capital.txt
+-rw-rw-r-- 1 alvise alvise   297 Dec  4 00:05 llama-on-nothink-count30.txt
+-rw-rw-r-- 1 alvise alvise  2458 Dec  4 00:05 llama-on-nothink-first-response.json
+-rw-rw-r-- 1 alvise alvise  2925 Dec  4 00:05 llama-on-nothink.json
+-rw-rw-r-- 1 alvise alvise   443 Dec  4 00:05 llama-on-nothink-jsonline.txt
+-rw-rw-r-- 1 alvise alvise   768 Dec  4 00:05 llama-on-nothink.log
+-rw-rw-r-- 1 alvise alvise   354 Dec  4 00:05 llama-on-nothink-square-fn.txt
+-rw-rw-r-- 1 alvise alvise  1008 Dec  4 00:05 llama-on-nothink-translate.txt
+-rw-rw-r-- 1 alvise alvise  1259 Dec  4 00:04 llama-on-summarize.txt
+-rw-rw-r-- 1 alvise alvise  3898 Dec  4 00:02 llamarun.py
+-rw-rw-r-- 1 alvise alvise 14683 Dec  4 00:05 llama-server-8091.log
+-rw-rw-r-- 1 alvise alvise 14683 Dec  4 00:05 llama-server.log
+-rw-rw-r-- 1 alvise alvise    24 Dec  4 00:02 llama-start-off.log
+-rw-rw-r-- 1 alvise alvise    24 Dec  4 00:03 llama-start-on.log
+-rw-rw-r-- 1 alvise alvise    98 Dec  3 22:49 llama-version.log
+drwxrwxr-x 2 alvise alvise  4096 Dec  3 22:49 prompts
+-rw-rw-r-- 1 alvise alvise  2499 Dec  3 22:49 prompts-diag.json
+-rw-rw-r-- 1 alvise alvise   200 Dec  3 22:49 prompts.log
+drwxrwxr-x 2 alvise alvise  4096 Dec  3 22:49 prompts-nothink
+-rw-rw-r-- 1 alvise alvise   658 Dec  3 22:49 prompts-nothink.json
+-rw-rw-r-- 1 alvise alvise  2700 Dec  3 22:49 pytest-cpu.log
+-rw-rw-r-- 1 alvise alvise   753 Dec  4 00:19 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise   822 Dec  4 00:06 regress-qwen35-27b.log
+-rw-rw-r-- 1 alvise alvise   280 Dec  4 00:02 table.log
+-rw-rw-r-- 1 alvise alvise  5614 Dec  4 00:02 table.py
+== end 00:19:29 (+91m) job_rc=1
