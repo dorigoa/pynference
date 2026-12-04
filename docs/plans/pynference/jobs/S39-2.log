@@ -1,0 +1,337 @@
+== start 17:57:19 (deadline 105 min)
+ 17:57:19 up 1 day,  8:27,  3 users,  load average: 11.75, 11.43, 9.95
+== canary gemma4 exit 0 (18:00:22) (atteso 0 = canaro + C10)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+-- spec_bench ngram-k3 start 18:00:22 (timeout 900, restano 6117s)
+== spec_bench ngram-k3 try 1 exit 124 (18:15:23)
+[spec_bench] --spec-draft-model is a --spec mtp option: ignored with --spec ngram
+[gemma-4-31B-it-Q8_0] graph, ctx 1024, max_tokens 256, spec ngram k=3, head auto, warmup 1
+[spec_bench] watch every 120s (stacks after two ticks without motion)
+[spec_bench]   encode [code-write] t+0s
+[spec_bench]   off warmup [code-write] t+0s
+[spec_bench]   off run [code-write] t+22s
+[spec_bench]   on warmup [code-write] t+31s
+[spec_bench]   on run [code-write] t+39s
+[spec_bench]   compare [code-write] t+47s
+[spec_bench]   margin [code-write] t+47s
+[spec_bench]   trace [code-write] t+51s
+[spec_bench]   done [code-write] t+59s
+[spec_bench]   control [code-write] t+59s
+[spec_bench]   encode [code-edit] t+105s
+[spec_bench]   off warmup [code-edit] t+105s
+[spec_bench]   off run [code-edit] t+114s
+[spec_bench] watch: [code-edit] off run t+120s (6s in this phase), SpecController.accepted 172, SpecController.blocks 156, SpecController.drafted 465, n_past 618
+[spec_bench]   on warmup [code-edit] t+124s
+[spec_bench]   on run [code-edit] t+129s
+[spec_bench]   compare [code-edit] t+134s
+[spec_bench]   done [code-edit] t+134s
+[spec_bench]   encode [summarize] t+134s
+[spec_bench]   off warmup [summarize] t+134s
+[rank1]: RuntimeError: level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)
+[spec_bench] watch: [summarize] off warmup t+240s (106s in this phase), SpecController.accepted 488, SpecController.blocks 294, SpecController.drafted 875, n_past 512
+[spec_bench] watch: [summarize] off warmup t+360s (226s in this phase), SpecController.accepted 488, SpecController.blocks 294, SpecController.drafted 875, n_past 512
+[spec_bench] watch: [summarize] off warmup t+480s (346s in this phase), SpecController.accepted 488, SpecController.blocks 294, SpecController.drafted 875, n_past 512
+[spec_bench] watch: STUCK in off warmup [summarize] for 240s -> stacks
+[spec_bench] watch: [summarize] off warmup t+600s (466s in this phase), SpecController.accepted 488, SpecController.blocks 294, SpecController.drafted 875, n_past 512
+[spec_bench] watch: STUCK in off warmup [summarize] for 360s -> stacks
+[spec_bench] watch: [summarize] off warmup t+720s (586s in this phase), SpecController.accepted 488, SpecController.blocks 294, SpecController.drafted 875, n_past 512
+[spec_bench] watch: STUCK in off warmup [summarize] for 480s -> stacks
+[spec_bench] watch: [summarize] off warmup t+840s (706s in this phase), SpecController.accepted 488, SpecController.blocks 294, SpecController.drafted 875, n_past 512
+[spec_bench] watch: STUCK in off warmup [summarize] for 600s -> stacks
+    )(*cmd_args)
+    ~^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+    return launch_agent(
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+    result = agent.run()
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 609869 got signal: 15
+!! firma di trasporto (S29/S31/S36-6): niente misurato, ritento una volta (18:15:23)
+-- spec_bench ngram-k3 start 18:15:43 (timeout 900, restano 5196s)
+== spec_bench ngram-k3 try 2 exit 0 (18:21:02)
+[spec_bench]   on warmup [summarize] t+95s
+[spec_bench]   on run [summarize] t+100s
+[spec_bench]   compare [summarize] t+105s
+[spec_bench]   margin [summarize] t+105s
+[spec_bench]   trace [summarize] t+106s
+[spec_bench]   done [summarize] t+109s
+[spec_bench]   control [summarize] t+109s
+[spec_bench] watch: [summarize] control t+120s (11s in this phase), SpecController.accepted 792, SpecController.blocks 444, SpecController.drafted 1159, n_past 541
+[spec_bench]   encode [chat-it] t+155s
+[spec_bench]   off warmup [chat-it] t+155s
+[spec_bench]   off run [chat-it] t+164s
+[spec_bench]   on warmup [chat-it] t+173s
+[spec_bench]   on run [chat-it] t+181s
+[spec_bench]   compare [chat-it] t+190s
+[spec_bench]   done [chat-it] t+190s
+[spec_bench]   encode [chat-en] t+190s
+[spec_bench]   off warmup [chat-en] t+190s
+[spec_bench]   off run [chat-en] t+199s
+[spec_bench]   on warmup [chat-en] t+208s
+[spec_bench]   on run [chat-en] t+216s
+[spec_bench]   compare [chat-en] t+224s
+[spec_bench]   done [chat-en] t+224s
+[spec_bench]   encode [json-extract] t+224s
+[spec_bench]   off warmup [json-extract] t+224s
+[spec_bench]   off run [json-extract] t+234s
+[spec_bench] watch: [json-extract] off run t+240s (6s in this phase), SpecController.accepted 930, SpecController.blocks 568, SpecController.drafted 1527, n_past 395
+[spec_bench]   on warmup [json-extract] t+243s
+[spec_bench]   on run [json-extract] t+249s
+[spec_bench]   compare [json-extract] t+255s
+[spec_bench]   margin [json-extract] t+255s
+[spec_bench]   trace [json-extract] t+256s
+[spec_bench]   done [json-extract] t+258s
+[spec_bench]   control [json-extract] t+258s
+[spec_bench] summarize: TEXT DIFFERS at 20  off margin 0.002009  (near-tie, C12 (a))
+[spec_bench]   rows at 20: off (1852, 0.002009, 6.5152, 6.5057)  on {'via': 'verify', 'top1': 7243, 'gap': 0.00443, 'logit': 6.5107, 'second': 6.4897, 'off_logit': 6.4897}  |drift| at the split 0.0255  (before: n 20  median 0.0006  max 0.0492)  in block 6  replay ok
+[spec_bench] json-extract: TEXT DIFFERS at 27  off margin 0.021464  (no-drafter control splits too {'fused': 48, 'torch': 27}, C12 (b))
+[spec_bench]   rows at 27: off (236798, 0.057847, 25.3551, 25.1844)  on {'via': 'forward', 'top1': 46788, 'gap': 0.085, 'logit': 25.624, 'second': 25.3803, 'off_logit': 25.3803}  |drift| at the split 0.0252  (before: n 27  median 0.0243  max 3.6207)  in block 7  replay ok
+[spec_bench] ngram k=3 on 6 prompt: mean x1.45  worst x1.06 (chat-en)  identical 4/6  accepted 1210/2029 (59.6%) in 734 steps  = 1.54 accepted tokens/step
+[spec_bench] goals: mean >= 1.50x -> no, no prompt below 0.97x -> yes
+[spec_bench] wrote results/jobs/S39-2/ngram-k3.json
+-- spec_bench mtp-k3 start 18:21:02 (timeout 900, restano 4877s)
+== spec_bench mtp-k3 try 1 exit 0 (18:27:09)
+[spec_bench]   compare [summarize] t+162s
+[spec_bench]   margin [summarize] t+162s
+[spec_bench]   trace [summarize] t+164s
+[spec_bench]   done [summarize] t+166s
+[spec_bench]   control [summarize] t+166s
+[spec_bench]   encode [chat-it] t+212s
+[spec_bench]   off warmup [chat-it] t+212s
+[spec_bench]   off run [chat-it] t+221s
+[spec_bench]   on warmup [chat-it] t+230s
+[spec_bench]   on run [chat-it] t+237s
+[spec_bench] watch: [chat-it] on run t+240s (3s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 1863, SpecController.accepted 1422, SpecController.blocks 623, SpecController.drafted 1860, n_past 196
+[spec_bench]   compare [chat-it] t+243s
+[spec_bench]   done [chat-it] t+243s
+[spec_bench]   encode [chat-en] t+243s
+[spec_bench]   off warmup [chat-en] t+243s
+[spec_bench]   off run [chat-en] t+252s
+[spec_bench]   on warmup [chat-en] t+261s
+[spec_bench]   on run [chat-en] t+266s
+[spec_bench]   compare [chat-en] t+272s
+[spec_bench]   done [chat-en] t+272s
+[spec_bench]   encode [json-extract] t+272s
+[spec_bench]   off warmup [json-extract] t+272s
+[spec_bench]   off run [json-extract] t+281s
+[spec_bench]   on warmup [json-extract] t+290s
+[spec_bench]   on run [json-extract] t+295s
+[spec_bench]   compare [json-extract] t+300s
+[spec_bench]   margin [json-extract] t+300s
+[spec_bench]   trace [json-extract] t+302s
+[spec_bench]   done [json-extract] t+305s
+[spec_bench]   control [json-extract] t+305s
+[spec_bench] drafter mtp: desync 0, steps 3075
+[spec_bench] code-write: TEXT DIFFERS at 114  off margin 0.007498  (near-tie, C12 (a))
+[spec_bench]   rows at 114: off (6630, 0.007829, 28.2144, 28.1986)  on {'via': 'verify', 'top1': 6630, 'gap': 0.006807, 'logit': 28.2199, 'second': 28.2061, 'off_logit': 28.2061}  |drift| at the split 0.0083  (before: n 114  median 0.0074  max 2.7511)  in block 33  replay ok
+[spec_bench] summarize: TEXT DIFFERS at 20  off margin 0.002009  (near-tie, C12 (a))
+[spec_bench]   rows at 20: off (1852, 0.002009, 6.5152, 6.5057)  on {'via': 'verify', 'top1': 7243, 'gap': 0.007913, 'logit': 6.5245, 'second': 6.487, 'off_logit': 6.487}  |drift| at the split 0.0282  (before: n 20  median 0.0005  max 0.0568)  in block 9  replay ok
+[spec_bench] json-extract: TEXT DIFFERS at 48  off margin 0.031926  (no-drafter control splits too {'fused': 27, 'torch': 27}, C12 (b))
+[spec_bench]   rows at 48: off (236828, 0.078499, 22.5044, 22.3469)  on {'via': 'verify', 'top1': 236828, 'gap': 0.110442, 'logit': 22.5024, 'second': 22.2805, 'off_logit': 22.5024}  |drift| at the split 0.002  (before: n 48  median 0.0415  max 0.1873)  in block 17  replay NOT OK
+[spec_bench] mtp k=3 on 6 prompt: mean x1.82  worst x1.43 (chat-it)  identical 3/6  accepted 2099/2899 (72.4%) in 970 steps  = 2.24 accepted tokens/step
+[spec_bench] goals: mean >= 1.50x -> yes, no prompt below 0.97x -> yes
+[spec_bench] wrote results/jobs/S39-2/mtp-k3.json
+-- spec_bench mtp-adaptive-k3 start 18:27:09 (timeout 900, restano 4510s)
+== spec_bench mtp-adaptive-k3 try 1 exit 0 (18:32:26)
+[spec_bench]   compare [summarize] t+107s
+[spec_bench]   margin [summarize] t+107s
+[spec_bench]   trace [summarize] t+109s
+[spec_bench]   done [summarize] t+111s
+[spec_bench]   control [summarize] t+111s
+[spec_bench] watch: [summarize] control t+120s (9s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 1291, SpecController.accepted 1122, SpecController.blocks 434, SpecController.drafted 1291, n_past 751
+[spec_bench]   encode [chat-it] t+158s
+[spec_bench]   off warmup [chat-it] t+158s
+[spec_bench]   off run [chat-it] t+167s
+[spec_bench]   on warmup [chat-it] t+176s
+[spec_bench]   on run [chat-it] t+182s
+[spec_bench]   compare [chat-it] t+188s
+[spec_bench]   done [chat-it] t+188s
+[spec_bench]   encode [chat-en] t+188s
+[spec_bench]   off warmup [chat-en] t+188s
+[spec_bench]   off run [chat-en] t+197s
+[spec_bench]   on warmup [chat-en] t+206s
+[spec_bench]   on run [chat-en] t+211s
+[spec_bench]   compare [chat-en] t+217s
+[spec_bench]   done [chat-en] t+217s
+[spec_bench]   encode [json-extract] t+217s
+[spec_bench]   off warmup [json-extract] t+217s
+[spec_bench]   off run [json-extract] t+226s
+[spec_bench]   on warmup [json-extract] t+235s
+[spec_bench]   on run [json-extract] t+240s
+[spec_bench] watch: [json-extract] on run t+240s (0s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 2415, SpecController.accepted 1853, SpecController.blocks 981, SpecController.drafted 2415, n_past 221
+[spec_bench]   compare [json-extract] t+245s
+[spec_bench]   margin [json-extract] t+245s
+[spec_bench]   trace [json-extract] t+249s
+[spec_bench]   done [json-extract] t+255s
+[spec_bench]   control [json-extract] t+255s
+[spec_bench] drafter mtp: desync 0, steps 2751
+[spec_bench] summarize: TEXT DIFFERS at 20  off margin 0.002009  (near-tie, C12 (a))
+[spec_bench]   rows at 20: off (1852, 0.002009, 6.5152, 6.5057)  on {'via': 'verify', 'top1': 7243, 'gap': 0.007913, 'logit': 6.5245, 'second': 6.487, 'off_logit': 6.487}  |drift| at the split 0.0282  (before: n 20  median 0.0005  max 0.0568)  in block 9  replay ok
+[spec_bench] json-extract: TEXT DIFFERS at 102  off margin 0.062656  (no-drafter control splits too {'fused': 48, 'torch': 48}, C12 (b))
+[spec_bench]   rows at 102: off (236825, 0.010302, 25.5848, 25.5489)  on {'via': 'verify', 'top1': 236825, 'gap': 0.05512, 'logit': 25.7384, 'second': 25.5434, 'off_logit': 25.5434}  |drift| at the split 0.0414  (before: n 102  median 0.033  max 0.7604)  in block 39  replay ok
+[spec_bench] mtp adaptive k<=3 on 6 prompt: mean x1.83  worst x1.52 (chat-it)  identical 4/6  accepted 2013/2631 (76.5%) in 1056 steps  = 2.04 accepted tokens/step
+[spec_bench] k per prompt code-write 2.98 (3)  code-edit 3.0 (3)  summarize 3.0 (3)  chat-it 2.06 (2)  chat-en 2.0 (2)  json-extract 2.55 (3)
+[spec_bench] goals: mean >= 1.50x -> yes, no prompt below 0.97x -> yes
+[spec_bench] wrote results/jobs/S39-2/mtp-adaptive-k3.json
+-- spec_bench mtp-adaptive-k7 start 18:32:26 (timeout 900, restano 4193s)
+== spec_bench mtp-adaptive-k7 try 1 exit 0 (18:37:38)
+[spec_bench]   compare [summarize] t+107s
+[spec_bench]   margin [summarize] t+107s
+[spec_bench]   trace [summarize] t+109s
+[spec_bench]   done [summarize] t+111s
+[spec_bench]   control [summarize] t+111s
+[spec_bench] watch: [summarize] control t+120s (9s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 1291, SpecController.accepted 1122, SpecController.blocks 434, SpecController.drafted 1291, n_past 746
+[spec_bench]   encode [chat-it] t+158s
+[spec_bench]   off warmup [chat-it] t+158s
+[spec_bench]   off run [chat-it] t+167s
+[spec_bench]   on warmup [chat-it] t+176s
+[spec_bench]   on run [chat-it] t+182s
+[spec_bench]   compare [chat-it] t+188s
+[spec_bench]   done [chat-it] t+188s
+[spec_bench]   encode [chat-en] t+188s
+[spec_bench]   off warmup [chat-en] t+188s
+[spec_bench]   off run [chat-en] t+196s
+[spec_bench]   on warmup [chat-en] t+205s
+[spec_bench]   on run [chat-en] t+211s
+[spec_bench]   compare [chat-en] t+216s
+[spec_bench]   done [chat-en] t+216s
+[spec_bench]   encode [json-extract] t+216s
+[spec_bench]   off warmup [json-extract] t+216s
+[spec_bench]   off run [json-extract] t+226s
+[spec_bench]   on warmup [json-extract] t+235s
+[spec_bench]   on run [json-extract] t+239s
+[spec_bench] watch: [json-extract] on run t+240s (1s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 2419, SpecController.accepted 1864, SpecController.blocks 975, SpecController.drafted 2416, n_past 230
+[spec_bench]   compare [json-extract] t+245s
+[spec_bench]   margin [json-extract] t+245s
+[spec_bench]   trace [json-extract] t+247s
+[spec_bench]   done [json-extract] t+250s
+[spec_bench]   control [json-extract] t+250s
+[spec_bench] drafter mtp: desync 0, steps 2690
+[spec_bench] summarize: TEXT DIFFERS at 20  off margin 0.002009  (near-tie, C12 (a))
+[spec_bench]   rows at 20: off (1852, 0.002009, 6.5152, 6.5057)  on {'via': 'verify', 'top1': 7243, 'gap': 0.007913, 'logit': 6.5245, 'second': 6.487, 'off_logit': 6.487}  |drift| at the split 0.0282  (before: n 20  median 0.0005  max 0.0568)  in block 9  replay ok
+[spec_bench] json-extract: TEXT DIFFERS at 48  off margin 0.183254  (no-drafter control splits too {'fused': 27, 'torch': 27}, C12 (b))
+[spec_bench]   rows at 48: off (236828, 0.050602, 22.4626, 22.3612)  on {'via': 'verify', 'top1': 236761, 'gap': 0.999918, 'logit': 29.156, 'second': 19.0582, 'off_logit': 3.5426}  |drift| at the split 18.92  (before: n 48  median 0.129  max 35.0493)  in block 19  replay NOT OK
+[spec_bench] mtp adaptive k<=7 on 6 prompt: mean x1.84  worst x1.52 (chat-it)  identical 4/6  accepted 2018/2616 (77.1%) in 1052 steps  = 2.05 accepted tokens/step
+[spec_bench] k per prompt code-write 2.98 (3)  code-edit 3.0 (3)  summarize 3.0 (3)  chat-it 2.06 (2)  chat-en 2.0 (2)  json-extract 2.51 (3)
+[spec_bench] goals: mean >= 1.50x -> yes, no prompt below 0.97x -> yes
+[spec_bench] wrote results/jobs/S39-2/mtp-adaptive-k7.json
+[tab] ngram-k3         mean x1.45  worst x1.06 (chat-en)  identici 4/6  off 26.8-28.6 tok/s
+[tab]   testi diversi da off (C12): summarize@20(gap 0.002009), json-extract@27(gap 0.021464)
+[tab] mtp-k3           mean x1.82  worst x1.43 (chat-it)  identici 3/6  off 26.8-28.6 tok/s
+[tab]   testi diversi da off (C12): code-write@114(gap 0.007498), summarize@20(gap 0.002009), json-extract@48(gap 0.031926)
+[tab] mtp-adaptive-k3  mean x1.83  worst x1.52 (chat-it)  identici 4/6  off 26.8-28.6 tok/s
+[tab]   testi diversi da off (C12): summarize@20(gap 0.002009), json-extract@102(gap 0.062656)
+[tab] mtp-adaptive-k7  mean x1.84  worst x1.52 (chat-it)  identici 4/6  off 26.8-28.6 tok/s
+[tab]   testi diversi da off (C12): summarize@20(gap 0.002009), json-extract@48(gap 0.183254)
+== spec_bench table exit 0 (18:37:38)
+== ref exit 0 (18:38:08)
+== ref righe 1, 251 byte
+== server launcher pid 612489 (18:38:08)
+== health: {"status": "ok", "model": "gemma-4-31B-it-Q8_0"} (18:38:38)
+[pynference] speculation: mtp, k=1
+== server live exit 0 (18:38:56) (attesi 5 passati)
+.....                                                                    [100%]
+5 passed in 18.26s
+== probe exit 0 (18:39:04) (atteso 0)
+[probe] health-models ok
+[probe] greedy-matches-ref ok
+[probe] two-in-a-row ok
+[probe] stream-matches-completion ok
+[probe] stop-string ok
+[probe] max-tokens-length ok
+[probe] temperature ok
+[probe] greedy-after-temperature ok
+[probe] spec-line ok
+[probe] 9 checks, 0 failed: PASS
+== arresto server (18:39:04)
+== 'server stopped cleanly' righe: 1
+[pynference] POST /v1/chat/completions -> 54 tok (prompt 22, finish stop)
+[pynference] POST /v1/chat/completions -> 54 tok (prompt 22, finish stop, stream)
+[pynference] POST /v1/chat/completions -> 7 tok (prompt 22, finish stop)
+[pynference] POST /v1/chat/completions -> 8 tok (prompt 22, finish length)
+[pynference] POST /v1/chat/completions -> 32 tok (prompt 22, finish length)
+[pynference] POST /v1/chat/completions -> 32 tok (prompt 22, finish length)
+[pynference] POST /v1/chat/completions -> 54 tok (prompt 22, finish stop)
+[pynference] server stopped cleanly
+== qwen35 server launcher pid 612764 (18:39:05)
+!! qwen35 server up fallito
+!! /health non pronto
+  dev_bytes = torch.from_numpy(np.ascontiguousarray(raw)).to(device)
+    7339 of 12288 local experts resident, 96 swap slots, store 18.27 GB, pinned 12.16 GB
+  qwen4exp: load done in 94.1s
+2026:12:04-18:40:45:612793 |CCL_WARN| did not find MPI-launcher specific variables, switch to ATL/OFI, to force enable ATL/MPI set CCL_ATL_TRANSPORT=mpi
+2026:12:04-18:40:45:612793 |CCL_WARN| could not get local_idx/count from environment variables, trying to get them from ATL
+2026:12:04-18:40:45:612794 |CCL_WARN| did not find MPI-launcher specific variables, switch to ATL/OFI, to force enable ATL/MPI set CCL_ATL_TRANSPORT=mpi
+2026:12:04-18:40:45:612794 |CCL_WARN| could not get local_idx/count from environment variables, trying to get them from ATL
+2026:12:04-18:40:45:612793:[0] |CCL_WARN| topology recognition shows PCIe connection between devices. If this is not correct, you can disable topology recognition, with CCL_TOPO_FABRIC_VERTEX_CONNECTION_CHECK=0. This will assume XeLinks across devices
+[rank0]: Traceback (most recent call last):
+[rank0]:   File "<frozen runpy>", line 198, in _run_module_as_main
+[rank0]:   File "<frozen runpy>", line 88, in _run_code
+[rank0]:   File "/home/alvise/pynference/pynference/server.py", line 499, in <module>
+[rank0]:     sys.exit(main())
+[rank0]:              ~~~~^^
+[rank0]:   File "/home/alvise/pynference/pynference/server.py", line 451, in main
+[rank0]:     model.forward([tok.bos_id])
+[rank0]:     ~~~~~~~~~~~~~^^^^^^^^^^^^^^
+[rank0]:   File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/utils/_contextlib.py", line 158, in inference_mode
+[rank0]:     return func(*args, **kwargs)
+[rank0]:   File "/home/alvise/pynference/pynference/models/qwen4exp.py", line 1346, in forward
+[rank0]:     return self.decode(tokens[0])
+[rank0]:            ~~~~~~~~~~~^^^^^^^^^^^
+[rank0]:   File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/utils/_contextlib.py", line 158, in inference_mode
+[rank0]:     return func(*args, **kwargs)
+[rank0]:   File "/home/alvise/pynference/pynference/models/qwen4exp.py", line 1630, in decode
+[rank0]:     emb = ple_gather_embedding(self.g, PLE_TABLE, idx, device=self.tp.device)
+[rank0]:   File "/home/alvise/pynference/pynference/models/qwen4exp.py", line 141, in ple_gather_embedding
+[rank0]:     qw = NativeQWeight(info.type, torch.from_numpy(rows).to(device), rows.shape[0], head_dim)
+[rank0]:                                   ~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^
+[rank0]: RuntimeError: level_zero backend failed with error: 20 (UR_RESULT_ERROR_DEVICE_LOST)
+== tests/gpu exit 0 (19:00:27) (atteso 0)
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+268 passed, 7 skipped, 1 warning in 823.92s (0:13:43)
+ 19:00:27 up 1 day,  9:30,  3 users,  load average: 2.86, 2.02, 2.10
+total 188
+-rw-rw-r-- 1 alvise alvise  8893 Dec  4 18:32 bench-mtp-adaptive-k3-1.log
+-rw-rw-r-- 1 alvise alvise  8893 Dec  4 18:32 bench-mtp-adaptive-k3.log
+-rw-rw-r-- 1 alvise alvise  8899 Dec  4 18:37 bench-mtp-adaptive-k7-1.log
+-rw-rw-r-- 1 alvise alvise  8899 Dec  4 18:37 bench-mtp-adaptive-k7.log
+-rw-rw-r-- 1 alvise alvise  9908 Dec  4 18:27 bench-mtp-k3-1.log
+-rw-rw-r-- 1 alvise alvise  9908 Dec  4 18:27 bench-mtp-k3.log
+-rw-rw-r-- 1 alvise alvise 15292 Dec  4 18:15 bench-ngram-k3-1.log
+-rw-rw-r-- 1 alvise alvise  8194 Dec  4 18:21 bench-ngram-k3-2.log
+-rw-rw-r-- 1 alvise alvise  8194 Dec  4 18:21 bench-ngram-k3.log
+-rw-rw-r-- 1 alvise alvise   820 Dec  4 18:00 canary.log
+-rw-rw-r-- 1 alvise alvise  3696 Dec  4 18:32 mtp-adaptive-k3.json
+-rw-rw-r-- 1 alvise alvise  3702 Dec  4 18:37 mtp-adaptive-k7.json
+-rw-rw-r-- 1 alvise alvise  4327 Dec  4 18:27 mtp-k3.json
+-rw-rw-r-- 1 alvise alvise  3225 Dec  4 18:21 ngram-k3.json
+-rw-rw-r-- 1 alvise alvise   281 Dec  4 18:39 probe.log
+-rw-rw-r-- 1 alvise alvise   753 Dec  4 19:00 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise   829 Dec  4 18:38 ref.err
+-rw-rw-r-- 1 alvise alvise  1220 Dec  4 18:38 ref_raw.txt
+-rw-rw-r-- 1 alvise alvise   251 Dec  4 18:38 ref.txt
+-rw-rw-r-- 1 alvise alvise    99 Dec  4 18:38 server-live.log
+-rw-rw-r-- 1 alvise alvise  2948 Dec  4 18:39 server.log
+-rw-rw-r-- 1 alvise alvise 24358 Dec  4 18:46 server_q4exp.log
+== summary: canary=0 table=0 ref=0 d3=0 probe=0  q4=- gpu=0 left=2512s job_rc=1 (19:00:27)
+== end 19:00:27 job_rc=1
