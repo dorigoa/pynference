@@ -30,13 +30,15 @@ only).
 Unknown paths give 404, bad requests 400, both with an OpenAI-style JSON
 error body. If a streaming client disappears mid-generation the text is
 dropped but the generation runs to the end: the ranks must stay in lockstep.
-`--spec off|ngram|mtp` (default `off`) and `--spec-k N` (default 3) pick the
-speculative path for every request (contract C14): the n-gram drafter proposes
-up to N tokens the context already repeated, `mtp` runs the nextn head the model
-ships beside itself (from `--spec-draft-model FILE`, default the head file of
-that architecture), `verify` checks every proposal in one pass, and the answer
-text stays exactly the same; a model without `verify` warns at startup and
-generates token at a time.
+`--spec off|ngram|mtp|auto` (default `off`) and `--spec-k N` (default 3) pick
+the speculative path for every request (contract C14): the n-gram drafter
+proposes up to N tokens the context already repeated, `mtp` runs the nextn head
+the model ships beside itself (from `--spec-draft-model FILE`, default the head
+file of that architecture), `auto` picks mtp where the model has a head file
+and ngram where it can verify a block — decided from the model and its files
+alone, see `cli.auto_spec_kind` —, `verify` checks every proposal in one pass,
+and the answer text stays exactly the same; a model without `verify` warns at
+startup and generates token at a time.
 """
 from __future__ import annotations
 
@@ -52,11 +54,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import torch
 
 from .chat import ReasoningSplitter, render as render_chat
+from .cli import SPEC_CHOICES, auto_spec_kind
 from .engine import Engine
 from .gguf import GGUFFile
 from .models import load_model
 from .parallel import TP
-from .spec import SPEC_KINDS, make_spec
+from .spec import make_spec
 from .tokenizer import Tokenizer, chat_prompt, load_tokenizer
 
 CREATED = int(time.time())
@@ -417,10 +420,12 @@ def _server_argv(argv) -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=1234, help="default seed")
     ap.add_argument("--decode", choices=["graph", "fused", "torch"], default="graph",
                     help="decode path (as in pynference.generate)")
-    ap.add_argument("--spec", choices=list(SPEC_KINDS), default="off",
+    ap.add_argument("--spec", choices=SPEC_CHOICES, default="off",
                     help="speculative decoding: ngram proposes what the context already "
-                         "repeated, mtp runs the model's own nextn head, and the model "
-                         "checks every proposal one row per token (off = today)")
+                         "repeated, mtp runs the model's own nextn head, auto picks mtp "
+                         "where the model has a head and ngram where it can verify a "
+                         "block, and the model checks every proposal one row per token "
+                         "(off = today)")
     ap.add_argument("--spec-k", type=int, default=3,
                     help="tokens proposed per step with --spec ngram/mtp (default 3)")
     ap.add_argument("--spec-draft-model", default=None,
@@ -451,10 +456,13 @@ def main(argv=None) -> int:
 
     # drafter and controller are built on EVERY rank, before the followers branch into
     # follow(): with a drafter only on rank 0 the two would take different loops inside
-    # Session.generate and one would wait forever on a collective (3.4)
-    drafter, controller = make_spec(args.spec, args.spec_k, model, log, args.spec_draft_model)
+    # Session.generate and one would wait forever on a collective (3.4). `auto` resolves
+    # from the model and its files only (cli.auto_spec_kind), so every rank resolves alike.
+    kind = auto_spec_kind(model, args.spec_draft_model, log) \
+        if args.spec == "auto" else args.spec
+    drafter, controller = make_spec(kind, args.spec_k, model, log, args.spec_draft_model)
     if drafter is not None:
-        log(f"[pynference] speculation: {args.spec}, k={controller.k()}")
+        log(f"[pynference] speculation: {kind}, k={controller.k()}")
     engine = Engine(model, tok, tp, drafter, controller)
     if not tp.is_main:
         engine.follow()               # ranks > 0: replay rank 0's commands until "stop"

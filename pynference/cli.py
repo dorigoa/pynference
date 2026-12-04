@@ -11,12 +11,16 @@ Chat (`chat` subcommand): rank 0 reads the user's lines (stdin, or `--script`
 FILE with one turn per line) and broadcasts commands over the engine control
 channel (C4); the other ranks just `follow()`. Slash commands: /reset,
 /system TEXT, /exit. After every answer one line of statistics.
-`--spec off|ngram|mtp` (default `off`) and `--spec-k N` (default 3) pick the
-speculative path (contract C14): the n-gram drafter proposes up to N tokens the
-context already repeated, `verify` checks them in one pass, and the text stays
-the same; a model without `verify` warns and generates token at a time. `mtp`
-runs the nextn head the model ships beside itself, from `--spec-draft-model
+`--spec off|ngram|mtp|auto` (default `off`) and `--spec-k N` (default 3) pick
+the speculative path (contract C14): the n-gram drafter proposes up to N tokens
+the context already repeated, `verify` checks them in one pass, and the text
+stays the same; a model without `verify` warns and generates token at a time.
+`mtp` runs the nextn head the model ships beside itself, from `--spec-draft-model
 FILE` (default: the head file of that architecture, an error if it is missing).
+`auto` (S39) picks from the model and its files alone: `mtp` where the model
+has a nextn head, else `ngram` where the model can verify a block, else `off`;
+a drafter that is not there is said so and generation carries on without it
+(see `auto_spec_kind` for the two facts that bend the chain).
 `--show-reasoning` prints the model's reasoning before the answer (GPT-OSS
 analysis channel, Qwen think block); `--no-reasoning` renders the prompt
 without thinking. Families without a splitter (Gemma 4) are unaffected.
@@ -35,6 +39,7 @@ prints new prompt tokens / total prompt tokens per answer.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 
@@ -48,6 +53,50 @@ from .models import load_model
 from .parallel import TP
 from .spec import SPEC_KINDS, make_spec
 from .tokenizer import StreamDecoder, Tokenizer, load_tokenizer
+
+SPEC_CHOICES = list(SPEC_KINDS) + ["auto"]
+# the `--spec` values the entry points accept: the drafters `make_spec` knows, plus
+# `auto`, which is resolved here against the loaded model before `make_spec` runs.
+
+
+def auto_spec_kind(model, draft_model=None, warn=lambda msg: None) -> str:
+    """Which drafter `--spec auto` asks for (S39 step 1), as a name `make_spec` takes.
+
+    The chain is decided from the model and its files alone — arch, `spec_max`, and
+    whether the head file is there — never from a clock or a measurement (3.4): these
+    are host values every rank of a tensor-parallel run reads the same way, so both
+    ranks ask for the same drafter and walk the same loop.
+
+    Two measured facts bend the chain:
+
+    - `qwen35` gets `off` although `blk.{n_layer}` sits inside its own file: every
+      speculative cycle of that model on the device loses the GPU (S36, decision C),
+      so `auto` must not start one until that defect is fixed;
+    - `gemma4` gets `mtp` only while its `gemma4-assistant` GGUF is there — the path
+      `--spec-draft-model` names, else the default of that module. Without the file
+      the warning says so and the n-gram drafter takes over.
+
+    Anything else that can verify a block (`spec_max` >= 2 — a model without `verify`
+    is told so and carries on without, like every other `--spec` value) gets `ngram`:
+    it costs nothing to propose and needs no file.
+    """
+    if getattr(model, "spec_max", 0) < 2:
+        warn(f"--spec auto: this model reports spec_max={getattr(model, 'spec_max', 0)}, "
+             f"so no drafter has a block to verify: continuing without speculation")
+        return "off"
+    arch = getattr(getattr(model, "g", None), "arch", None)
+    if arch == "qwen35":
+        warn("--spec auto: a speculative cycle on Qwen3.8-27B still loses the device "
+             "(S36, decision C): continuing without speculation")
+        return "off"
+    if arch == "gemma4":
+        from .models.gemma4_mtp import DRAFT_MODEL
+        path = DRAFT_MODEL if draft_model is None or not str(draft_model).strip() \
+            else str(draft_model)
+        if os.path.exists(path):
+            return "mtp"
+        warn(f"--spec auto: no nextn head file at {path}: falling back to ngram")
+    return "ngram"
 
 
 def _chat_argv(argv: list[str]) -> argparse.Namespace:
@@ -64,10 +113,12 @@ def _chat_argv(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--seed", type=int, default=1234)
     ap.add_argument("--decode", choices=["graph", "fused", "torch"], default="graph",
                     help="decode path (as in pynference.generate)")
-    ap.add_argument("--spec", choices=list(SPEC_KINDS), default="off",
+    ap.add_argument("--spec", choices=SPEC_CHOICES, default="off",
                     help="speculative decoding: ngram proposes what the context already "
-                         "repeated, mtp runs the model's own nextn head, and the model "
-                         "checks every proposal one row per token (off = today)")
+                         "repeated, mtp runs the model's own nextn head, auto picks mtp "
+                         "where the model has a head and ngram where it can verify a "
+                         "block, and the model checks every proposal one row per token "
+                         "(off = today)")
     ap.add_argument("--spec-k", type=int, default=3,
                     help="tokens proposed per step with --spec ngram/mtp (default 3)")
     ap.add_argument("--spec-draft-model", default=None,
@@ -164,10 +215,13 @@ def _chat(argv: list[str]) -> int:
 
     # drafter and controller are built on EVERY rank, before the followers branch into
     # follow(): with a drafter only on rank 0 the two would take different loops inside
-    # Session.generate and one would wait forever on a collective (3.4)
-    drafter, controller = make_spec(args.spec, args.spec_k, model, log, args.spec_draft_model)
+    # Session.generate and one would wait forever on a collective (3.4). `auto` resolves
+    # from the model and its files only (auto_spec_kind), so every rank resolves alike.
+    kind = auto_spec_kind(model, args.spec_draft_model, log) \
+        if args.spec == "auto" else args.spec
+    drafter, controller = make_spec(kind, args.spec_k, model, log, args.spec_draft_model)
     if drafter is not None:
-        log(f"[pynference] speculation: {args.spec}, k={controller.k()}")
+        log(f"[pynference] speculation: {kind}, k={controller.k()}")
     engine = Engine(model, tok, tp, drafter, controller)
     if not tp.is_main:
         engine.follow()                   # ranks > 0: just replay rank 0's commands
@@ -308,7 +362,7 @@ def main(argv=None) -> int:
         return _chat(argv[1:])
     print("usage: python -m pynference.cli {chat,generate} ...", file=sys.stderr)
     print("  chat     -m MODEL [--system T] [--script FILE] [--ctx N] [-n M] [--temp T] "
-          "[--top-k K] [--top-p P] [--seed S] [--decode D] [--spec off|ngram|mtp] "
+          "[--top-k K] [--top-p P] [--seed S] [--decode D] [--spec off|ngram|mtp|auto] "
           "[--spec-k N] [--spec-draft-model FILE] "
           "[--show-reasoning] [--no-reasoning]", file=sys.stderr)
     print("  generate same options as python -m pynference.generate", file=sys.stderr)

@@ -1,5 +1,5 @@
-"""The `--spec off|ngram|mtp` / `--spec-k N` / `--spec-draft-model FILE` options (S32
-step 2, S33 step 4), checked on the CPU.
+"""The `--spec off|ngram|mtp|auto` / `--spec-k N` / `--spec-draft-model FILE` options
+(S32 step 2, S33 step 4, S39 step 1), checked on the CPU.
 
 The option does three things and all three are decidable without a device: what the two
 entry points accept (defaults `off` and 3), what pair `make_spec` hands the `Engine`
@@ -20,7 +20,7 @@ import pytest
 from fake_model import GREEDY, FakeModel, FakeTok
 
 from pynference import cli, server
-from pynference.cli import _spec_note
+from pynference.cli import SPEC_CHOICES, _spec_note, auto_spec_kind
 from pynference.engine import Engine
 from pynference.spec import (SPEC_KINDS, MTPDrafter, NGramDrafter, SpecController,
                              make_spec)
@@ -413,3 +413,91 @@ def test_the_head_file_option_is_handed_to_the_pair_like_every_other_spec_option
     node = _fn(path.read_text(encoding="utf-8"), fn)
     assert any("spec_draft_model" in ast.unparse(c) for c in _calls(node, "make_spec")), \
         f"{fn}: the option must reach the pair, or a rank would load another head"
+
+
+# ---- --spec auto: the chain of S39 step 1 ----
+#
+# `auto` is resolved in the entry point, before `make_spec`, from the model and its
+# files alone (arch, `spec_max`, file existence): host values every rank reads the
+# same way, so both ranks ask for the same drafter (3.4). Never from a measurement:
+# a choice on the clock could split the ranks mid-run.
+
+@pytest.mark.parametrize("parse", PARSERS)
+def test_auto_parses_like_the_kinds_it_offers(parse):
+    assert _kinds(parse, ["--spec", "auto"]).spec == "auto"
+    assert SPEC_CHOICES == list(SPEC_KINDS) + ["auto"], \
+        "the parsers offer the drafters of `make_spec` plus the one resolved here"
+
+
+@pytest.mark.parametrize("model", [_NoVerify(), _Half(), _Old()])
+def test_auto_on_a_model_that_cannot_verify_a_block_says_so(model):
+    notes: list[str] = []
+    assert auto_spec_kind(model, None, notes.append) == "off"
+    assert len(notes) == 1 and "auto" in notes[0] and "spec_max" in notes[0]
+
+
+def test_auto_on_qwen35_is_off_because_a_cycle_loses_the_device():
+    """The S36 decision C, in code: the head is in the file, but a speculative cycle
+    of this model costs the device, so `auto` must not start one. `make_spec("mtp")`
+    still works when asked by name — `auto` is the one that refuses."""
+    notes: list[str] = []
+    assert auto_spec_kind(_Qwen(), None, notes.append) == "off"
+    assert len(notes) == 1 and "auto" in notes[0]
+
+
+def test_auto_on_any_other_model_that_can_verify_is_ngram():
+    """`FakeModel` has no `g` at all: an arch with no head of its own and a working
+    `verify` is exactly the n-gram case, and costs no warning."""
+    notes: list[str] = []
+    assert auto_spec_kind(FakeModel(), None, notes.append) == "ngram"
+    assert notes == []
+
+
+def test_auto_on_gemma_picks_mtp_while_the_head_file_is_there(tmp_path):
+    head = tmp_path / "mtp.gguf"
+    head.write_bytes(b"GGUF")
+    notes: list[str] = []
+    assert auto_spec_kind(_Gemma(), str(head), notes.append) == "mtp"
+    assert notes == [], "the drafter the model has is not a warning-worthy discovery"
+
+
+@pytest.mark.parametrize("where", ["option", "default"])
+def test_auto_on_gemma_without_the_head_file_falls_back_to_ngram(tmp_path, monkeypatch, where):
+    """The card's trap: `Se un drafter manca, il programma avvisa e prosegue senza`.
+    `auto` says so and hands the n-gram drafter over; a plain `--spec mtp` still
+    errors (S33), because there the user asked for the head by name."""
+    from pynference.models import gemma4_mtp
+
+    missing = tmp_path / "absent.gguf"
+    notes: list[str] = []
+    if where == "option":
+        got = auto_spec_kind(_Gemma(), str(missing), notes.append)
+    else:
+        monkeypatch.setattr(gemma4_mtp, "DRAFT_MODEL", str(missing))
+        got = auto_spec_kind(_Gemma(), None, notes.append)
+    assert got == "ngram"
+    assert len(notes) == 1 and "auto" in notes[0] and str(missing) in notes[0]
+
+
+def test_auto_on_gemma_uses_the_default_of_the_module_when_told_no_path(tmp_path, monkeypatch):
+    from pynference.models import gemma4_mtp
+
+    head = tmp_path / "default-mtp.gguf"
+    head.write_bytes(b"GGUF")
+    monkeypatch.setattr(gemma4_mtp, "DRAFT_MODEL", str(head))
+    assert auto_spec_kind(_Gemma(), "   ", []) == "mtp", "a blank path is no path"
+
+
+@pytest.mark.parametrize("path,fn", ENTRY_POINTS)
+def test_auto_is_resolved_before_the_pair_is_built(path, fn):
+    """`make_spec` knows the three drafters, not `auto`: the entry point must resolve
+    first, or a rank would hand `make_spec` a kind it raises on — on one rank only if
+    the resolution were done past the followers branch (3.4)."""
+    node = _fn(path.read_text(encoding="utf-8"), fn)
+    make = _calls(node, "make_spec")
+    auto = _calls(node, "auto_spec_kind")
+    assert auto and make and min(a.lineno for a in auto) < make[0].lineno, \
+        f"{fn}: resolve auto, then build the pair"
+    assert any('"auto"' in ast.unparse(n) or "'auto'" in ast.unparse(n)
+               for n in ast.walk(node) if isinstance(n, ast.Compare)), \
+        f"{fn}: the resolution hangs on --spec auto, not on something else"
