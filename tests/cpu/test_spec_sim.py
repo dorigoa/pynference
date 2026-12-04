@@ -123,6 +123,22 @@ def test_analyze_covers_every_ks_and_max_n():
     assert all(0.0 <= v <= k for key, v in a["acc"].items() for k in [int(key.split("/")[1])])
 
 
+# ------------------------------------------------------------------------ cost
+def test_parse_costs_and_gain():
+    assert ss.parse_costs([]) == {}
+    assert ss.parse_costs(["2=5.88", "4=9.117"]) == {2: 5.88, 4: 9.117}
+    with pytest.raises(ValueError):
+        ss.parse_costs(["2"])
+    assert ss.gain(0.35, 5.881) == pytest.approx(1.35 / 5.881)
+    assert ss.gain(0.0, 1.0) == 1.0                     # no drafter, no gain, no cost
+
+
+def test_gain_rows_uses_T_equal_k_plus_1():
+    acc = {"4/1": 0.35, "4/2": 0.57, "4/3": 0.67, "4/4": 0.72}
+    assert ss.gain_rows(acc, [1, 2, 3, 4], 4, {2: 2.0, 4: 4.0}) == [
+        (1, 2, 2.0, 0.675), (3, 4, 4.0, 0.4175)]        # k=2,4 have no c(T)
+
+
 # -------------------------------------------------------------------------- io
 def write_suite(tmp_path, name="suite"):
     data = {"model": "test-model", "max_tokens": 20, "prompts": [
@@ -151,6 +167,19 @@ def test_main_reports_skipped_flawed_and_sound(tmp_path, capsys):
     assert out.count("SIM code-write") == out.count("SIM chat-it") == 1
     sound = [float(l.split("acc=")[1]) for l in out.split("\n") if l.startswith("SIM code-write")]
     assert sound == [pytest.approx(6 / 14, abs=1e-3)]        # the replay above, rounded
+
+
+def test_main_gain_mode_counts_the_target(tmp_path, capsys):
+    # code-write: 6 accepted over 14 cycles at max_n=3, k=2 -> (1 + 0.429) / 1.2 = 1.190
+    rc = ss.main([str(write_suite(tmp_path)), "--ks", "2", "--max-n", "3", "--cost", "3=1.2"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "gain = (1 + accepted) / c(T), T = k + 1, max_n = 3" in out
+    line = [l for l in out.split("\n") if l.startswith("GAIN code-write")][0]
+    assert "k=2 T=3 c=1.20 gain=1.190 above" in line
+    assert "GAIN chat-it" not in out                    # the flawed one is not counted
+    assert "GAIN MEAN     1.19   mean of 1 sound prompts" in out
+    assert "GAIN >= 1.15     1   of 1 sound prompts" in out
 
 
 def test_main_without_files_is_an_error(tmp_path, monkeypatch, capsys):
