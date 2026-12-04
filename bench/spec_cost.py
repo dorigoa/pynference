@@ -325,10 +325,11 @@ def count_experts(model, data, ts, out_path, write, tag):
             if write:
                 print(f"[{tag}] {rec['name']:<11s}: skipped", flush=True)
             continue
+        store.reset_stats()                          # before the pass: the live
+        # store counters are read after it, so resetting here would zero them out
         stream = collect_experts(model, rec.get("prompt") or [], rec["gen"])
         if sorted(stream) != layers:               # a layer never decoded: abort loudly
             raise RuntimeError(f"{rec['name']}: hooked {len(stream)} layers, model has {len(layers)}")
-        store.reset_stats()
         rows = {}
         for lay in layers:
             rows[lay] = expert_replay(stream[lay], store.maps[lay].resident,

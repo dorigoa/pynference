@@ -1,0 +1,111 @@
+== start 14:28:12
+ 14:28:12 up 1 day,  4:58,  3 users,  load average: 9.98, 11.02, 8.75
+== gen Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004 missing in docs/plans/pynference/jobs/S29-6.out, generating (14:28:12)
+== gen Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004 exit 0 (14:33:48)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] ctx 2048
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] code-write : prompt  121 tok, finite True, top1 x 21/256 ( 8.2%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] code-edit  : prompt  436 tok, finite True, top1 x 20/256 ( 7.8%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] summarize  : prompt  527 tok, finite True, top1 x 13/256 ( 5.1%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] chat-it    : prompt   90 tok, finite True, top1 x 10/256 ( 3.9%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] chat-en    : prompt   86 tok, finite True, top1 x 18/256 ( 7.0%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] json-extract: prompt  228 tok, finite True, top1 x 28/256 (10.9%)
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] wrote results/jobs/S37-1/spec_gen_Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.json
+== experts Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004 exit 0 (14:41:41)
+    7371 of 12288 local experts resident, 96 swap slots, store 18.34 GB, pinned 12.08 GB
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] ctx 2048
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] code-write : 256 tok, store 256 local experts/rank, 154 resident + 2 swap, 2.27 MB/expert
+    T=1:  5.14 experts/verify ( 5.14 as 1 decodes, x1.00) copies      3.9 MB/verify (    3.9 MB/tok) resident 68.3%
+    T=2:  8.47 experts/verify (10.28 as 2 decodes, x0.82) copies      7.3 MB/verify (    3.6 MB/tok) resident 63.8%
+    T=4: 13.80 experts/verify (20.55 as 4 decodes, x0.67) copies     12.6 MB/verify (    3.1 MB/tok) resident 61.4%
+    T=8: 22.33 experts/verify (41.10 as 8 decodes, x0.54) copies     20.7 MB/verify (    2.6 MB/tok) resident 60.5%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 20186
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] code-edit  : 256 tok, store 256 local experts/rank, 154 resident + 2 swap, 2.27 MB/expert
+    T=1:  5.14 experts/verify ( 5.14 as 1 decodes, x1.00) copies      4.2 MB/verify (    4.2 MB/tok) resident 65.6%
+    T=2:  8.88 experts/verify (10.27 as 2 decodes, x0.86) copies      7.9 MB/verify (    4.0 MB/tok) resident 62.1%
+    T=4: 15.14 experts/verify (20.54 as 4 decodes, x0.74) copies     14.0 MB/verify (    3.5 MB/tok) resident 60.4%
+    T=8: 24.85 experts/verify (41.09 as 8 decodes, x0.60) copies     23.2 MB/verify (    2.9 MB/tok) resident 60.1%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 21795
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] summarize  : 256 tok, store 256 local experts/rank, 154 resident + 2 swap, 2.27 MB/expert
+    T=1:  5.21 experts/verify ( 5.21 as 1 decodes, x1.00) copies      4.1 MB/verify (    4.1 MB/tok) resident 66.7%
+    T=2:  8.71 experts/verify (10.43 as 2 decodes, x0.84) copies      7.6 MB/verify (    3.8 MB/tok) resident 62.5%
+    T=4: 14.31 experts/verify (20.85 as 4 decodes, x0.69) copies     13.1 MB/verify (    3.3 MB/tok) resident 60.8%
+    T=8: 23.09 experts/verify (41.71 as 8 decodes, x0.55) copies     21.4 MB/verify (    2.7 MB/tok) resident 60.4%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 21329
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] chat-it    : 256 tok, store 256 local experts/rank, 154 resident + 2 swap, 2.27 MB/expert
+    T=1:  4.86 experts/verify ( 4.86 as 1 decodes, x1.00) copies      3.6 MB/verify (    3.6 MB/tok) resident 68.0%
+    T=2:  8.04 experts/verify ( 9.72 as 2 decodes, x0.83) copies      6.9 MB/verify (    3.5 MB/tok) resident 63.3%
+    T=4: 13.38 experts/verify (19.44 as 4 decodes, x0.69) copies     12.1 MB/verify (    3.0 MB/tok) resident 61.3%
+    T=8: 22.16 experts/verify (38.87 as 8 decodes, x0.57) copies     20.4 MB/verify (    2.5 MB/tok) resident 60.9%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 19129
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] chat-en    : 256 tok, store 256 local experts/rank, 154 resident + 2 swap, 2.27 MB/expert
+    T=1:  4.99 experts/verify ( 4.99 as 1 decodes, x1.00) copies      3.9 MB/verify (    3.9 MB/tok) resident 66.7%
+    T=2:  8.45 experts/verify ( 9.97 as 2 decodes, x0.85) copies      7.4 MB/verify (    3.7 MB/tok) resident 62.8%
+    T=4: 14.13 experts/verify (19.94 as 4 decodes, x0.71) copies     12.9 MB/verify (    3.2 MB/tok) resident 61.0%
+    T=8: 23.17 experts/verify (39.89 as 8 decodes, x0.58) copies     21.2 MB/verify (    2.7 MB/tok) resident 60.9%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 20396
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] json-extract: 256 tok, store 256 local experts/rank, 154 resident + 2 swap, 2.27 MB/expert
+    T=1:  5.03 experts/verify ( 5.03 as 1 decodes, x1.00) copies      4.4 MB/verify (    4.4 MB/tok) resident 63.1%
+    T=2:  8.37 experts/verify (10.06 as 2 decodes, x0.83) copies      8.2 MB/verify (    4.1 MB/tok) resident 58.6%
+    T=4: 13.66 experts/verify (20.12 as 4 decodes, x0.68) copies     14.1 MB/verify (    3.5 MB/tok) resident 56.4%
+    T=8: 21.82 experts/verify (40.25 as 8 decodes, x0.54) copies     22.5 MB/verify (    2.8 MB/tok) resident 56.0%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 22934
+[Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004] wrote results/jobs/S37-1/spec_experts_Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.json
+== gen gpt-oss-120b-MXFP4 missing in docs/plans/pynference/jobs/S29-6.out, generating (14:41:41)
+== gen gpt-oss-120b-MXFP4 exit 0 (14:45:27)
+[gpt-oss-120b-MXFP4] ctx 2048
+[gpt-oss-120b-MXFP4] code-write : prompt  118 tok, finite True, top1 x 13/256 ( 5.1%)
+[gpt-oss-120b-MXFP4] code-edit  : prompt  408 tok, finite True, top1 x 10/256 ( 3.9%)
+[gpt-oss-120b-MXFP4] summarize  : prompt  519 tok, finite True, top1 x 11/256 ( 4.3%)
+[gpt-oss-120b-MXFP4] chat-it    : prompt   91 tok, finite True, top1 x 16/256 ( 6.2%)
+[gpt-oss-120b-MXFP4] chat-en    : prompt   85 tok, finite True, top1 x 10/256 ( 3.9%)
+[gpt-oss-120b-MXFP4] json-extract: prompt  217 tok, finite True, top1 x 33/256 (12.9%)
+[gpt-oss-120b-MXFP4] wrote results/jobs/S37-1/spec_gen_gpt-oss-120b-MXFP4.json
+== experts gpt-oss-120b-MXFP4 exit 0 (14:49:42)
+[gpt-oss-120b-MXFP4] ctx 2048
+[gpt-oss-120b-MXFP4] code-write : 256 tok, store 64 local experts/rank, 40 resident + 2 swap, 12.61 MB/expert
+    T=1:  1.92 experts/verify ( 1.92 as 1 decodes, x1.00) copies      5.2 MB/verify (    5.2 MB/tok) resident 78.5%
+    T=2:  3.31 experts/verify ( 3.84 as 2 decodes, x0.86) copies     10.6 MB/verify (    5.3 MB/tok) resident 74.9%
+    T=4:  5.46 experts/verify ( 7.68 as 4 decodes, x0.71) copies     21.3 MB/verify (    5.3 MB/tok) resident 69.8%
+    T=8:  8.82 experts/verify (15.36 as 8 decodes, x0.57) copies     39.2 MB/verify (    4.9 MB/tok) resident 65.4%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 3806
+[gpt-oss-120b-MXFP4] code-edit  : 256 tok, store 64 local experts/rank, 40 resident + 2 swap, 12.61 MB/expert
+    T=1:  1.89 experts/verify ( 1.89 as 1 decodes, x1.00) copies      5.2 MB/verify (    5.2 MB/tok) resident 78.0%
+    T=2:  3.33 experts/verify ( 3.79 as 2 decodes, x0.88) copies     10.5 MB/verify (    5.2 MB/tok) resident 75.0%
+    T=4:  5.71 experts/verify ( 7.57 as 4 decodes, x0.75) copies     21.0 MB/verify (    5.3 MB/tok) resident 70.9%
+    T=8:  9.42 experts/verify (15.14 as 8 decodes, x0.62) copies     39.8 MB/verify (    5.0 MB/tok) resident 66.7%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 3798
+[gpt-oss-120b-MXFP4] summarize  : 256 tok, store 64 local experts/rank, 40 resident + 2 swap, 12.61 MB/expert
+    T=1:  2.01 experts/verify ( 2.01 as 1 decodes, x1.00) copies      5.7 MB/verify (    5.7 MB/tok) resident 77.5%
+    T=2:  3.44 experts/verify ( 4.03 as 2 decodes, x0.85) copies     11.8 MB/verify (    5.9 MB/tok) resident 72.8%
+    T=4:  5.75 experts/verify ( 8.06 as 4 decodes, x0.71) copies     23.6 MB/verify (    5.9 MB/tok) resident 67.5%
+    T=8:  9.16 experts/verify (16.12 as 8 decodes, x0.57) copies     42.4 MB/verify (    5.3 MB/tok) resident 63.3%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 4168
+[gpt-oss-120b-MXFP4] chat-it    : 256 tok, store 64 local experts/rank, 40 resident + 2 swap, 12.61 MB/expert
+    T=1:  2.01 experts/verify ( 2.01 as 1 decodes, x1.00) copies      4.5 MB/verify (    4.5 MB/tok) resident 82.3%
+    T=2:  3.36 experts/verify ( 4.03 as 2 decodes, x0.83) copies      9.2 MB/verify (    4.6 MB/tok) resident 78.5%
+    T=4:  5.48 experts/verify ( 8.06 as 4 decodes, x0.68) copies     18.8 MB/verify (    4.7 MB/tok) resident 73.1%
+    T=8:  8.51 experts/verify (16.12 as 8 decodes, x0.53) copies     34.6 MB/verify (    4.3 MB/tok) resident 68.0%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 3302
+[gpt-oss-120b-MXFP4] chat-en    : 256 tok, store 64 local experts/rank, 40 resident + 2 swap, 12.61 MB/expert
+    T=1:  1.97 experts/verify ( 1.97 as 1 decodes, x1.00) copies      5.5 MB/verify (    5.5 MB/tok) resident 77.7%
+    T=2:  3.35 experts/verify ( 3.95 as 2 decodes, x0.85) copies     11.1 MB/verify (    5.5 MB/tok) resident 73.9%
+    T=4:  5.68 experts/verify ( 7.89 as 4 decodes, x0.72) copies     22.3 MB/verify (    5.6 MB/tok) resident 69.1%
+    T=8:  9.17 experts/verify (15.79 as 8 decodes, x0.58) copies     42.3 MB/verify (    5.3 MB/tok) resident 63.7%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 4031
+[gpt-oss-120b-MXFP4] json-extract: 256 tok, store 64 local experts/rank, 40 resident + 2 swap, 12.61 MB/expert
+    T=1:  2.03 experts/verify ( 2.03 as 1 decodes, x1.00) copies      6.2 MB/verify (    6.2 MB/tok) resident 76.1%
+    T=2:  3.65 experts/verify ( 4.06 as 2 decodes, x0.90) copies     12.6 MB/verify (    6.3 MB/tok) resident 73.0%
+    T=4:  6.11 experts/verify ( 8.13 as 4 decodes, x0.75) copies     24.6 MB/verify (    6.2 MB/tok) resident 68.5%
+    T=8:  9.92 experts/verify (16.26 as 8 decodes, x0.61) copies     44.5 MB/verify (    5.6 MB/tok) resident 64.7%
+    live store (real pass, prefill + warm LRU): hits 0 misses 0 copied 0.00 GiB -> replay T=1 misses 4544
+[gpt-oss-120b-MXFP4] wrote results/jobs/S37-1/spec_experts_gpt-oss-120b-MXFP4.json
+total 148
+-rw-rw-r-- 1 alvise alvise 19968 Dec  4 14:49 experts-gpt-oss-120b-MXFP4.log
+-rw-rw-r-- 1 alvise alvise 24869 Dec  4 14:41 experts-Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.log
+-rw-rw-r-- 1 alvise alvise 16400 Dec  4 14:45 gen-gpt-oss-120b-MXFP4.log
+-rw-rw-r-- 1 alvise alvise 21289 Dec  4 14:33 gen-Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.log
+-rw-rw-r-- 1 alvise alvise  4513 Dec  4 14:49 spec_experts_gpt-oss-120b-MXFP4.json
+-rw-rw-r-- 1 alvise alvise  4598 Dec  4 14:41 spec_experts_Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.json
+-rw-rw-r-- 1 alvise alvise 17649 Dec  4 14:45 spec_gen_gpt-oss-120b-MXFP4.json
+-rw-rw-r-- 1 alvise alvise 17256 Dec  4 14:33 spec_gen_Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00004.json
+== end 14:49:42
