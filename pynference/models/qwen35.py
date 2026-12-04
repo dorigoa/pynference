@@ -195,6 +195,14 @@ def conv_rebuild(keep: int, old: torch.Tensor, raw: torch.Tensor, out: torch.Ten
         out.copy_(dst)
 
 
+def verify_sync_flag(env=None) -> bool:
+    """`PYI_VERIFY_SYNC=1`: name every operation of `_verify_body` and wait for the device
+    between two of them (S36's diagnosis, see `Qwen35._vprobe`). Read **once**, in
+    `__init__`, so both ranks take the same branch (3.4) and an unprobed run never builds a
+    probe string: `os.environ` is read here and nowhere in the body."""
+    return (os.environ if env is None else env).get("PYI_VERIFY_SYNC") == "1"
+
+
 class _Layer:
     pass
 
@@ -212,6 +220,8 @@ class Qwen35:
     hidden_hook = None
     last_hidden = None
     _vmark = None
+    _vsync = False                      # PYI_VERIFY_SYNC, read in __init__ (see `_vprobe`)
+    _vprobe_n = 0                       # how many `verify` this process probed (numbered lines)
 
     def __init__(self, g: GGUFFile, tp: TP, max_ctx: int = 8192, kv_dtype=torch.float16):
         self.g, self.tp, self.cfg = g, tp, Qwen35Config.from_gguf(g)
@@ -233,6 +243,7 @@ class Qwen35:
         self._split_full = max(256, ((max_ctx + 63) // 64 + 15) // 16 * 16)
         self._nsp_full = (max_ctx + self._split_full - 1) // self._split_full
         self.fast_decode, self.use_graph = True, False    # C3
+        self._vsync = verify_sync_flag()        # S36 diagnosis: `_vprobe`, off unless asked
         self._dense_bytes = 0
         t0 = time.time()
 
@@ -700,6 +711,43 @@ class Qwen35:
         pos0 = self._v32[0:1]
         self._vkey.copy_(self._vkj).masked_fill_(self._vkj >= pos0, -1)
 
+    def _vprobe(self, what: str) -> None:
+        """S36's diagnosis of a `verify` that eats the device, off unless `PYI_VERIFY_SYNC=1`
+        (see `verify_sync_flag`). Waits for the work already queued on this rank's device and
+        then names the operation about to be queued, so **the last line in the log is the
+        operation that never came back**: a fault raises inside the wait that precedes the next
+        line, and a hang leaves this line as the last one for the caller's watchdog to stack.
+
+        Job S36-5 is why this exists: both ranks' last instrumented line was `517 verify T=4`
+        with no `done`, and nothing between `bench/spec_bench.py`'s `--instrument` (which wraps
+        `verify` from outside) and `tests/gpu/_qwen35_spec_worker.py` (which never reaches the
+        bench's situation) could say which of the ~450 operations one `_verify_body` queues did
+        it. The line carries the addresses of the buffers that operation reads, because the
+        reading this diagnosis was asked for is "old address or wrong size": `parallel.TP`'s
+        collective buffers (`_bufs`, read here, never touched -- the fix, if any, is not in
+        this file) and the layer's own cache/rows/state. `body` is the geometry line, once per
+        `verify`: T, pos0, the widths of every static buffer, and the `_buf` map.
+
+        One host wait per operation (~500 per `verify`), so a probed pass is a diagnosis and
+        never a measurement: the S36 job keeps its JSON out of the table."""
+        if what == "body":
+            self._vprobe_n += 1
+        torch.xpu.synchronize(self.tp.device)
+        if what == "body":
+            bufs = " ".join(f"{k}/{str(dt).split('.')[-1]}=0x{b.data_ptr():012x}"
+                            for (k, dt), b in sorted(getattr(self.tp, "_bufs", {}).items(),
+                                                     key=lambda kv: str(kv[0]))) or "none"
+            lh = self.last_hidden
+            say = (f"[vprobe r{self.tp.rank}] verify {self._vprobe_n} T={self._vT}"
+                   f" pos0={int(self._v32[0])} n_past={self.n_past}"
+                   f" ctx={self.max_ctx} split={self._split_full}/{self._nsp_full}"
+                   f" graph={'yes' if getattr(self, '_graph', None) is not None else 'no'}"
+                   f" ws={sorted(self._vws)}"
+                   f" last_hidden={'-' if lh is None else hex(lh.data_ptr())} {bufs}")
+        else:
+            say = f"[vprobe r{self.tp.rank}] verify {self._vprobe_n} {what}"
+        print(say, flush=True)
+
     def _verify_body(self) -> torch.Tensor:
         """One pass over the T rows in `_vbuf` (C11): `_decode_body`'s fused chain
         widened to T rows with `QLinear.gemm` (one weight read for the whole
@@ -718,13 +766,26 @@ class Qwen35:
         S, Hv = c.ssm_state, self.n_value_l
         Hq, Hkv, D = self.n_head_l, self.n_kv_l, c.head_dim
         T = self._vT
+        # `PYI_VERIFY_SYNC` (see `_vprobe`): `p` stays None on a normal run, so no probe
+        # string is ever built and the only cost is one `if` per operation.
+        p = self._vprobe if self._vsync else None
+        if p:
+            p("body")
         self._fill_vtables()
+        if p:
+            p("fill_vtables (key_pos from pos0)")
         pos0 = self._v32[0:1]
         pos = self._vbuf[0] + self._varange[:T]            # row i sits at pos0 + i
+        if p:
+            p("embed_tokens")
         x = self.embed_tokens(self._vbuf[1:1 + T])
+        if p:
+            p("rms_norm (input rows)")
         h = K.rms_norm(x, self.layers[0].attn_norm, eps)
         ws = self._vws.get((T, self._nsp_full, D))
         if ws is None:                                    # static from here on (C11)
+            if p:
+                p("attn workspace alloc")
             n = T * Hq * self._nsp_full
             self._vws[(T, self._nsp_full, D)] = ws = (torch.empty(n, device=tp.device),
                                                       torch.empty(n, device=tp.device),
@@ -732,38 +793,73 @@ class Qwen35:
         for il, L in enumerate(self.layers):
             if L.is_attn:
                 kc, vc = self.cache[il]
+                if p:
+                    p(f"L{il} attn q.gemm (kc 0x{kc.data_ptr():x})")
                 qg = L.q.gemm(h)                                   # [T, Hq*2D], q|gate interleaved
+                if p:
+                    p(f"L{il} attn q.norm_rope (cos 0x{self.cos.data_ptr():x})")
                 q = K.norm_rope(qg.view(T, Hq, 2 * D)[..., :D], L.q_norm_dec, eps,
                                 self.cos, self.sin, pos)           # [T, Hq, D], scale folded in
                 kn, vn = self._vnew_k[il][:T], self._vnew_v[il][:T]
+                if p:
+                    p(f"L{il} attn k.gemm+norm_rope (kn 0x{kn.data_ptr():x})")
                 K.norm_rope(L.k.gemm(h).view(T, Hkv, D), L.k_norm, eps,
                             self.cos, self.sin, pos, out=kn)
+                if p:
+                    p(f"L{il} attn v.gemm (vn 0x{vn.data_ptr():x})")
                 vn.copy_(L.v.gemm(h).view(T, Hkv, D))              # V is cached raw (S21)
+                if p:
+                    p(f"L{il} attn_verify (ws 0x{ws[0].data_ptr():x}, vkey"
+                      f" 0x{self._vkey.data_ptr():x})")
                 a = K.attn_verify(q, kc, vc, kn, vn, self._vkey, pos0, pos0, 0,
                                   self._nsp_full, self._split_full, ws=ws)   # [T, Hq, D]
+                if p:
+                    p(f"L{il} attn cache index_copy_")
                 kc.index_copy_(1, pos, kn.transpose(0, 1))         # visible from the next step on
                 vc.index_copy_(1, pos, vn.transpose(0, 1))
+                if p:
+                    p(f"L{il} attn o.gemm+sigmoid_gate")
                 blk = tp.all_reduce(L.o.gemm(K.sigmoid_gate(a.reshape(T, Hq * D), qg, D)))
             else:
                 conv_state, state = self.cache[il]
+                if p:
+                    p(f"L{il} delta qkv.gemm+gate.gemm (conv 0x{conv_state.data_ptr():x}"
+                      f" state 0x{state.data_ptr():x})")
                 qkv, z = L.qkv.gemm(h), L.gate.gemm(h)             # [T, _qkv_l], [T, Hv*S]
+                if p:
+                    p(f"L{il} delta alpha_beta.gemm+gates")
                 ab = L.alpha_beta.gemm(h)                          # [T, 2*Hv] = [alpha | beta]
                 # `deltanet.verify` reads g and beta with one shared row stride, so both
                 # rows of the merged projection leave it contiguous (an eager sigmoid on a
                 # slice would otherwise keep the slice's stride)
                 g = (L.ssm_a * F.softplus(ab[:, :Hv] + L.dt_bias)).contiguous()
                 beta = torch.sigmoid(ab[:, Hv:]).contiguous()
+                if p:
+                    p(f"L{il} delta vraw.copy_")
                 self._vraw[il][:T].copy_(qkv)                      # for rollback's conv history
+                if p:
+                    p(f"L{il} deltanet.verify (states 0x{self._vstates[il].data_ptr():x})")
                 y, _ = deltanet.verify(qkv, conv_state, L.conv, g, beta, state,
                                        self.n_key_l, qk_eps=eps, states=self._vstates[il])
+                if p:
+                    p(f"L{il} deltanet.norm_gated")
                 y = deltanet.norm_gated(y.view(T, Hv, S), z.view(T, Hv, S), L.ssm_norm, eps)
+                if p:
+                    p(f"L{il} delta ssm_out.gemm")
                 blk = tp.all_reduce(L.ssm_out.gemm(y.reshape(T, -1)))
+            if p:
+                p(f"L{il} res_norm+ffn.gemm+all_reduce")
             x, h = K.res_norm(x, blk, L.post_attn_norm, eps)
             d = tp.all_reduce(L.ffn_down.gemm(K.silu_mul_gu(L.gate_up.gemm(h))))
             w_next = self.layers[il + 1].attn_norm if il + 1 < c.n_layer else self.output_norm
             x, h = K.res_norm(x, d, w_next, eps)
+        if p:
+            p("lm_head.gemm")
         self.last_hidden = h        # C11: [T, D] after the final norm, every row of the verify
-        return tp.all_gather(self.lm_head.gemm(h))
+        logits = self.lm_head.gemm(h)
+        if p:
+            p("all_gather (logits)")
+        return tp.all_gather(logits)
 
     @torch.inference_mode()
     def verify(self, tokens: list[int]) -> torch.Tensor:
