@@ -19,6 +19,13 @@ Modes:
       (finite logits, share of the most frequent token) go to F as JSON, for
       bench/spec_sim.py on the Mac (S29 step 5).
 
+  torchrun --nproc_per_node=2 bench/spec_cost.py -m MODEL.gguf --experts GEN.json
+      MoE only (S37 step 2): replay a recorded generation (the `--generate`
+      JSON) token by token, record the rank-local expert ids every MoE layer
+      asks for on every token, and replay that stream through a fresh SlotMap
+      for T = 1, 2, 4, 8 to count the distinct experts and the copies a verify
+      of T consecutive tokens would need against T single decodes.
+
 Traps from the plan (S29): `model.reset()` and the prompt run before every
 measurement (DeltaNet state and the Gemma ring do not rewind back), and the
 first measurement of each block is thrown away (kernel compilation / capture).
@@ -212,6 +219,159 @@ def generate(model, tok, dev, max_tokens, out_path, write, tag):
         print(f"[{tag}] wrote {out_path}", flush=True)
 
 
+EXPERT_TS = [1, 2, 4, 8]
+
+
+def collect_experts(model, prompt_ids, gen_ids):
+    """Routing of one teacher-forced pass: layer -> [rank-local expert ids of
+    each generated token] (plan S37 step 2).
+
+    The hook sits on `MoE.decode_route`, the one host sync per layer that both
+    the eager and the graph decode driver call once per layer per token, so it
+    sees exactly the ids `resolve` would be asked for. The prompt goes through
+    `forward` as a prefill (not hooked): the loop measures decode tokens only,
+    which is where a speculative verify would live.
+    """
+    import pynference.moe as M
+
+    seen: dict[int, list[list[int]]] = {}
+    orig = M.MoE.decode_route
+
+    def patched(self, logits):
+        ids, w = orig(self, logits)
+        seen.setdefault(self.layer, []).append([e for e in ids if e in self.local])
+        return ids, w
+
+    M.MoE.decode_route = patched
+    try:
+        # the production decode path, and eager: a captured graph would run the
+        # old body and the hook would see nothing (the caller asserts on that).
+        model.fast_decode, model.use_graph = True, False
+        model.reset()
+        torch.xpu.synchronize(model.tp.device)
+        model.forward(list(prompt_ids))
+        for t in list(gen_ids):
+            model.forward([t])
+    finally:
+        M.MoE.decode_route = orig
+    return seen
+
+
+def resolve_batches(ids, m):
+    """Batch the expert ids the way `MoE.decode_fill` does: residents first
+    with up to X misses (X = swap slots), then X misses per batch."""
+    X = m.S - m.R
+    res = [e for e in ids if e in m.resident]
+    mis = [e for e in ids if e not in m.resident]
+    step = max(X, 1)
+    return [b for b in ([res + mis[:step]] +
+                        [mis[i:i + step] for i in range(step, len(mis), step)]) if b] or [[]]
+
+
+def expert_replay(stream, resident, swap, triple_bytes, ts=EXPERT_TS):
+    """{T: numbers} for one layer's routing stream, on a fresh LRU store.
+
+    `stream[i]` are the local expert ids token i asks for. Groups of T
+    consecutive tokens ask for the union of their ids; every group is resolved
+    through `SlotMap` with `resolve_batches`, so hits and copies are what
+    today's residency + LRU policy would give on that stream. Numbers are per
+    group (one verify of T tokens, one layer): `distinct` experts asked,
+    `singles` = the sum over the same tokens taken one by one, `hits`/`misses`
+    and `bytes` copied, `resident` = the share of the asks the store served
+    without a copy.
+    """
+    from pynference.moe import SlotMap
+
+    out = {}
+    for T in ts:
+        m = SlotMap(sorted(resident), swap)
+        groups = distinct = singles = hits = misses = 0
+        nbytes = 0
+        for i in range(0, len(stream), T):
+            chunk = stream[i:i + T]
+            group = set()
+            for ids in chunk:
+                group |= set(ids)
+                singles += len(ids)      # the same tokens as T single decodes
+            group = sorted(group)
+            groups += 1
+            distinct += len(group)
+            pend = list(group)
+            while pend:
+                batch = resolve_batches(pend, m)[0]
+                pend = [e for e in pend if e not in set(batch)]
+                _, ms = m.resolve(batch)
+                hits += len(batch) - len(ms)
+                misses += len(ms)
+                nbytes += len(ms) * triple_bytes
+        out[T] = {"groups": groups, "distinct": distinct / max(groups, 1),
+                  "singles": singles / max(groups, 1), "hits": hits, "misses": misses,
+                  "bytes": nbytes / max(groups, 1),
+                  "resident": hits / max(hits + misses, 1)}
+    return out
+
+
+def count_experts(model, data, ts, out_path, write, tag):
+    """S37 step 2 for one MoE model: routing of every prompt, replayed per T."""
+    store = getattr(model, "store", None)
+    if store is None:
+        if write:
+            print(f"[{tag}] --experts: not a MoE model, skipped", flush=True)
+        return
+    layers = sorted(store.layers)
+    per_prompt: dict = {}
+    for rec in data["prompts"]:
+        if rec.get("too_long") or not rec.get("gen"):
+            if write:
+                print(f"[{tag}] {rec['name']:<11s}: skipped", flush=True)
+            continue
+        stream = collect_experts(model, rec.get("prompt") or [], rec["gen"])
+        if sorted(stream) != layers:               # a layer never decoded: abort loudly
+            raise RuntimeError(f"{rec['name']}: hooked {len(stream)} layers, model has {len(layers)}")
+        store.reset_stats()
+        rows = {}
+        for lay in layers:
+            rows[lay] = expert_replay(stream[lay], store.maps[lay].resident,
+                                      store.maps[lay].S - store.maps[lay].R,
+                                      store.triple_bytes[lay], ts)
+        per_prompt[rec["name"]] = {
+            "n_tokens": len(rec["gen"]),
+            "resident_slots": store.maps[layers[0]].R,
+            "swap_slots": store.maps[layers[0]].S - store.maps[layers[0]].R,
+            "local_experts": len(store.local_ids[layers[0]]),
+            "triple_mb": store.triple_bytes[layers[0]] / 2**20,
+            "T": {t: {k: sum(rows[l][t][k] for l in layers) / len(layers)
+                      for k in ("distinct", "singles", "bytes", "resident")} for t in ts},
+            "miss_hits": [sum(rows[l][t]["hits"] for l in layers) for t in ts],
+            "miss_count": [sum(rows[l][t]["misses"] for l in layers) for t in ts],
+            "live_store": store.stats(),
+        }
+        if write:
+            st = per_prompt[rec["name"]]
+            print(f"[{tag}] {rec['name']:<11s}: {st['n_tokens']} tok, store "
+                  f"{st['local_experts']} local experts/rank, {st['resident_slots']} resident"
+                  f" + {st['swap_slots']} swap, {st['triple_mb']:.2f} MB/expert", flush=True)
+            for t in ts:
+                d = st["T"][t]
+                print(f"    T={t}: {d['distinct']:5.2f} experts/verify"
+                      f" ({d['singles']:5.2f} as {t} decodes,"
+                      f" x{d['distinct'] / max(d['singles'], 1e-9):4.2f})"
+                      f" copies {d['bytes'] / 2**20:8.1f} MB/verify"
+                      f" ({d['bytes'] / t / 2**20:7.1f} MB/tok)"
+                      f" resident {d['resident']:.1%}", flush=True)
+            # sanity check on the replay: the live pass is the same routing but
+            # with the real store, warm across prompts and plus the prefill
+            # copies, so its misses are the same order of magnitude, not equal.
+            live = st["live_store"]
+            print(f"    live store (real pass, prefill + warm LRU): hits {live['hits']}"
+                  f" misses {live['misses']} copied {live['bytes'] / 2**30:.2f} GiB"
+                  f" -> replay T=1 misses {st['miss_count'][0]:.0f}", flush=True)
+    if write:
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump({"model": tag, "ts": ts, "prompts": per_prompt}, f)
+        print(f"[{tag}] wrote {out_path}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-m", "--model")
@@ -221,6 +381,10 @@ def main():
     ap.add_argument("--gemm", action="store_true", help="GEMM bandwidth only, no TP")
     ap.add_argument("--generate", action="store_true", help="S29 step 5 generation")
     ap.add_argument("--max-tokens", type=int, default=256)
+    ap.add_argument("--experts", default=None, metavar="GEN.json",
+                    help="S37 step 2: replay this --generate JSON on a MoE model")
+    ap.add_argument("--expert-t", type=int, nargs="+", default=EXPERT_TS,
+                    help="verify lengths to replay in --experts mode")
     ap.add_argument("--out", default=None, help="output JSON for --generate")
     args = ap.parse_args()
 
@@ -240,7 +404,13 @@ def main():
         print(f"[{tag}] ctx {args.ctx}", flush=True)
     ids = tok.encode("The quick brown fox jumps over the lazy dog. " * 4)
 
-    if args.generate:
+    if args.experts:
+        with open(args.experts, encoding="utf-8") as f:
+            data = json.load(f)
+        out_path = args.out or os.path.join(os.environ.get("PYI_JOB_OUT", "."),
+                                            f"spec_experts_{tag}.json")
+        count_experts(model, data, args.expert_t, out_path, tp.is_main, tag)
+    elif args.generate:
         out_path = args.out or os.path.join(os.environ.get("PYI_JOB_OUT", "."),
                                             f"spec_gen_{tag}.json")
         generate(model, tok, dev, args.max_tokens, out_path, tp.is_main, tag)
