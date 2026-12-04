@@ -18,6 +18,7 @@ import importlib.util
 import json
 import math
 import pathlib
+import re
 import time
 
 import pytest
@@ -53,6 +54,7 @@ class _Tok:
 
 class _TP:
     is_main, world, device = True, 1, None            # None: `_sync` becomes a no-op
+    rank = 0                                          # `parallel.py:49` always has one
 
     def close(self):
         pass
@@ -692,3 +694,58 @@ def test_a_profile_that_cannot_prewarm_measures_nothing(bench, monkeypatch, caps
 def test_a_prompt_the_option_does_not_offer_is_said_so(bench, monkeypatch, capsys):
     assert _profile(bench, monkeypatch, ["--profile-prompt", "zzz"]) == 2
     assert "--profile-prompt 'zzz' is not one of" in capsys.readouterr().out
+
+
+# ---- `--instrument` (job S36-3/S36-4): three executions of the loop arms stopped with the
+# counters frozen and every rank's stack on the sampler's device read, which is not the call
+# that left the device waiting. The GPU worker can say that about its own loop; only the
+# bench can say it about the sequence the arms run. ----
+
+INSTR = re.compile(r"^\[instr r(\d+)\] +(\d+) (\w+)")
+
+
+def _instr_lines(out):
+    return [ln for ln in out.splitlines() if INSTR.match(ln)]
+
+
+def test_instrument_names_the_operation_and_closes_it(bench, capsys, monkeypatch):
+    """One line before every call and one after it, with a counter that does not skip: the
+    line with no `done` is the whole answer the job is run for, so the pairing -- and the
+    shared numbering that lets two ranks' logs be read side by side -- is the mechanism."""
+    code, doc = _run(bench, ["--instrument"])
+    lines = _instr_lines(capsys.readouterr().out)
+    assert code == 0 and doc["instrumented"] is True and lines
+    seen, open_op, last = set(), None, 0
+    for ln in lines:
+        rank, n, name = INSTR.match(ln).groups()
+        assert rank == "0", ln                                # whose this run is: see below
+        if ln.endswith("..."):                          # the same number opens and closes
+            assert int(n) == last + 1, f"counter skipped in {ln}"
+            last = int(n)
+            assert open_op is None, f"{open_op} never closed before {ln}"
+            open_op, _ = name, seen.add(name)
+        else:
+            assert open_op == name and int(n) == last, f"{ln} does not close {open_op}"
+            open_op = None
+    assert open_op is None, "the run closed its last call"
+    assert {"forward", "verify", "rollback", "draft", "accept"} <= seen, sorted(seen)
+    monkeypatch.setattr(_TP, "rank", 1)      # two ranks write these lines at once, so each
+    _run(bench, ["--instrument"])            # one has to say who it is: the label is `tp.rank`
+    assert {INSTR.match(ln).group(1) for ln in _instr_lines(capsys.readouterr().out)} == {"1"}
+
+
+def test_instrumenting_changes_the_timing_and_nothing_else(bench, capsys):
+    """A diagnostic bolted onto the same run: the text it compares and the counters it
+    prints have to be the ones the uninstrumented arm prints, or the diag is a different
+    experiment from the row of the table it is here to explain. `tok_s_on` is the one field
+    the syncs do move, and the header line says so."""
+    _, plain = _run(bench)
+    out_plain = capsys.readouterr().out
+    _, inst = _run(bench, ["--instrument"])
+    out_inst = capsys.readouterr().out
+    assert plain["instrumented"] is False and _instr_lines(out_plain) == []
+    assert _instr_lines(out_inst), "the instrumented run printed no operation"
+    keys = ("n_gen", "drafted", "accepted", "steps", "identical", "first_diff", "accept_rate")
+    assert [{k: p[k] for k in keys} for p in plain["prompts"]] == \
+        [{k: p[k] for k in keys} for p in inst["prompts"]]
+    assert "instrumented" in out_inst and "instrumented" not in out_plain

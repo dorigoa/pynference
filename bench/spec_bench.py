@@ -172,6 +172,60 @@ def _counters(model, drafter, controller) -> dict:
     return out
 
 
+def instrument(model, drafter, dev, rank: int = 0) -> None:
+    """Say which operation the run is inside, on every rank (`--instrument`).
+
+    Why this is in the bench and not only in the GPU worker. Three executions of the loop
+    arms (jobs S36-1, S36-3, S36-4) stopped with the counters frozen -- `blocks 0`,
+    `n_past 121 -> 125` and nothing for the rest of the `timeout` -- and the bench cannot
+    name the call that left the device waiting: `verify` queues a pass and returns, so the
+    stack every rank shows is the sampler's first read of the host
+    (`sampling.py:20` via `engine.py:175`), three frames past the operation that never
+    finished. `tests/gpu/_qwen35_spec_worker.py` puts the sync around the loop and says the
+    loop is fine; what it cannot do is run the bench's *own* sequence (two `Session`s on one
+    model, an `off` of 256 steps through the captured graph, then the `on`) without
+    replicating it, and a replica that passes proves less than the thing itself.
+
+    One line per call printed **before** it, then a synchronize after it: the call that
+    hangs is the one whose line has no `done`. The lines go to `print` and not to `say`, so
+    both ranks write them -- a hang where one rank waits on a collective the other never
+    issues is only visible with the two sequences side by side, and the shared counter makes
+    "rank 1 is one operation behind" readable without diffing.
+
+    It costs a host round trip per call, so an instrumented arm is a diagnostic, not a row
+    of the table: the text it compares and the counters it prints are the bench's, its
+    `tok_s_on` is not. Wrapping happens before the two `Session`s exist, on the model and
+    the drafter they will use.
+    """
+    n = [0]
+
+    def label(name, a):
+        if name in ("verify", "forward") and a:
+            return f"T={len(a[0])}"
+        if name == "rollback" and a:
+            return f"keep={a[0]}"
+        if name == "draft" and len(a) > 1:
+            return f"k={a[1]}"
+        return ""
+
+    def wrap(name, fn):
+        def call(*a, **k):
+            n[0] += 1
+            print(f"[instr r{rank}] {n[0]:4d} {name} {label(name, a)} ...", flush=True)
+            out = fn(*a, **k)
+            _sync(dev)
+            print(f"[instr r{rank}] {n[0]:4d} {name} done", flush=True)
+            return out
+        return call
+
+    for obj, names in ((model, ("forward", "verify", "rollback")),
+                       (drafter, ("draft", "accept"))):
+        if obj is not None:
+            for name in names:
+                if hasattr(obj, name):             # a drafter with no `accept` is not a bug
+                    setattr(obj, name, wrap(name, getattr(obj, name)))
+
+
 def _watch(say, model, drafter, controller, seconds: int) -> None:
     """A daemon thread that says where the run is, and dumps the stacks once it is stuck.
 
@@ -844,6 +898,12 @@ def main(argv=None) -> int:
                          " is in with the drafter/controller counters, and once nothing moves"
                          " for two ticks dump every thread's traceback (job S36-1 lost four"
                          " arms to a timeout that left no line to read)")
+    ap.add_argument("--instrument", action="store_true",
+                    help="print one line per `forward`/`verify`/`rollback`/`draft`/`accept` on"
+                         " every rank, with a device sync after it (see `instrument`): the arm"
+                         " says which operation it is inside when it stops. The sync costs a"
+                         " host round trip per call, so the run is a diagnostic and not a row"
+                         " of the table -- its text and counters are, its tok/s are not")
     ap.add_argument("-o", "--out", default=None, help="output JSON (default $PYI_JOB_OUT)")
     args = ap.parse_args(argv)
 
@@ -903,7 +963,9 @@ def main(argv=None) -> int:
     # and the k of that arm is not a number: it is the ceiling and the rule.
     arm = (f"adaptive k<={controller.k_max}" if controller.adaptive else f"k={controller.k_max}")
     say(f"[{tag}] {args.decode}, ctx {args.ctx}, max_tokens {args.max_tokens},"
-        f" spec {args.spec} {arm}, head {head_path}, warmup {args.warmup}",
+        f" spec {args.spec} {arm}, head {head_path}, warmup {args.warmup}"
+        + (", instrumented (a diagnostic: its tok_s_on is not the table's)"
+           if args.instrument else ""),
         flush=True)
 
     if args.profile:
@@ -928,6 +990,9 @@ def main(argv=None) -> int:
             say(f"[profile] wrote {out_path}", flush=True)
         tp.close()
         return 0 if prof.get("cost") else 1
+
+    if args.instrument:                               # before the Sessions: they take these
+        instrument(model, drafter, dev, tp.rank)
 
     sess_off = Session(model, tok)                     # the loop of today
     sess_on = Session(model, tok, drafter, controller)
@@ -983,6 +1048,7 @@ def main(argv=None) -> int:
                        "decode": args.decode, "ctx": args.ctx, "warmup": args.warmup,
                        "max_tokens": args.max_tokens, "greedy": GREEDY,
                        "prompt_set": args.prompts or "golden",   # which set these records are
+                       "instrumented": bool(args.instrument),    # a diagnostic, not a row
                        "prompts": recs,
                        "control": control}, f)
     code = summarize(recs, args.spec, arm, say, control)
