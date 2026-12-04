@@ -1,0 +1,468 @@
+== start 01:29:46 (deadline 03:17:46)
+[env] torch 2.15.0+xpu xpu devices 2
+-- cpu gate start 01:29:47
+== cpu gate exit 0 (01:30:51)
+1042 passed, 53 skipped, 1 warning in 63.39s (0:01:03)
+== prompts exit 0 (01:30:51): prompts: code-write:495 code-edit:1822 summarize:2530 chat-it:323 chat-en:334 json-extract:584 diag: code-write code-edit prompts-nothink: count30:97 translate:110 jsonline:83 square-fn:93 capital:63 
+== llama-server --version: version: 1.1.0-dev (build 12774, commit 171527522) built with IntelLLVM 2026.2.0 for Linux x86_64 
+-- localizer start 01:30:51
+== localizer exit 0 (01:32:12, +2m)
+[buf canary] ag_in/float32 numel   1048576 ptr 0xffffd55a46a00000
+[buf canary] ag_out/float32 numel   1048576 ptr 0xffffd55a46e00000
+[buf canary] ar/float32 numel   1048576 ptr 0xffffd55a03900000
+[buf canary] bc/  int32 numel   1048576 ptr 0xffffd55a47200000
+PHASE canary ok in 0.8s 01:31:36
+[buf canary] ag_in/float32 numel   1048576 ptr 0xffffd55a46a00000
+[buf canary] ag_out/float32 numel   1048576 ptr 0xffffd55a46e00000
+[buf canary] ar/float32 numel   1048576 ptr 0xffffd55a03900000
+[buf canary] bc/  int32 numel   1048576 ptr 0xffffd55a47200000
+[verify-after-graph] 8 decode steps 11.73s, graph captured
+[verify-after-graph]   1 verify T=4 ...
+[verify-after-graph]   1 verify done 0.389s
+[verify-after-graph]   2 rollback keep=137 ...
+[verify-after-graph]   2 rollback done 0.001s
+[verify-after-graph] round 0 ctx=136 rows (4, 248320) top0=4138
+[verify-after-graph]   3 verify T=4 ...
+[verify-after-graph]   3 verify done 0.050s
+[verify-after-graph]   4 rollback keep=138 ...
+[verify-after-graph]   4 rollback done 0.001s
+[verify-after-graph] round 1 ctx=137 rows (4, 248320) top0=424
+[verify-after-graph] ctx after the rounds=138
+PHASE verify-after-graph ok in 20.0s 01:31:56
+[buf verify-after-graph] ag_in/float32 numel   1048576 ptr 0xffffd55a46a00000
+[buf verify-after-graph] ag_out/float32 numel   1048576 ptr 0xffffd55a46e00000
+[buf verify-after-graph] ar/float32 numel   1048576 ptr 0xffffd55a03900000
+[buf verify-after-graph] bc/  int32 numel   1048576 ptr 0xffffd55a47200000
+[loop-ngram]   1 forward T=256 ...
+[loop-ngram]   1 forward done 1.254s
+[loop-ngram]   2 draft k=3 ...
+[loop-ngram]   2 draft done 0.000s
+[loop-ngram]   3 forward T=1 ...
+[loop-ngram]   3 forward done 0.030s
+[loop-ngram]   4 accept  ...
+[loop-ngram]   4 accept done 0.000s
+[loop-ngram]   5 draft k=3 ...
+[loop-ngram]   5 draft done 0.000s
+[loop-ngram]   6 forward T=1 ...
+[loop-ngram]   6 forward done 0.030s
+[loop-ngram]   7 accept  ...
+[loop-ngram]   7 accept done 0.000s
+[loop-ngram]   8 draft k=3 ...
+[loop-ngram]   8 draft done 0.000s
+[loop-ngram]   9 forward T=1 ...
+[loop-ngram]   9 forward done 0.030s
+[loop-ngram]  10 accept  ...
+[loop-ngram]  10 accept done 0.000s
+[loop-ngram]  11 draft k=3 ...
+[loop-ngram]  11 draft done 0.000s
+[loop-ngram]  12 forward T=1 ...
+[loop-ngram]  12 forward done 0.030s
+[loop-ngram]  13 accept  ...
+[loop-ngram]  13 accept done 0.000s
+[loop-ngram]  14 draft k=3 ...
+[loop-ngram]  14 draft done 0.000s
+[loop-ngram]  15 forward T=1 ...
+[loop-ngram]  15 forward done 0.030s
+[loop-ngram]  16 accept  ...
+[loop-ngram]  16 accept done 0.000s
+[loop-ngram]  17 draft k=2 ...
+[loop-ngram]  17 draft done 0.000s
+[loop-ngram]  18 forward T=1 ...
+[loop-ngram]  18 forward done 0.030s
+[loop-ngram]  19 accept  ...
+[loop-ngram]  19 accept done 0.000s
+[loop-ngram]  20 draft k=1 ...
+[loop-ngram]  20 draft done 0.000s
+[loop-ngram]  21 forward T=1 ...
+[loop-ngram]  21 forward done 0.030s
+[loop-ngram]  22 accept  ...
+[loop-ngram]  22 accept done 0.000s
+[loop-ngram]  23 forward T=1 ...
+[loop-ngram]  23 forward done 0.030s
+[loop-ngram]  24 accept  ...
+[loop-ngram]  24 accept done 0.000s
+[loop-ngram] kind=ngram path=graph gen=8 1.51s = 5.3 tok/s (with the per-op syncs)
+[loop-ngram] ctx=264 n_past=264 blocks=0 drafted=0 accepted=0 drafter.steps=- drafter.desync=-
+PHASE loop-ngram ok in 1.5s 01:31:58
+[buf loop-ngram] ag_in/float32 numel   1048576 ptr 0xffffd55a46a00000
+[buf loop-ngram] ag_out/float32 numel   1048576 ptr 0xffffd55a46e00000
+[buf loop-ngram] ar/float32 numel   1310720 ptr 0xffffd55ab2200000
+[buf loop-ngram] bc/  int32 numel   1048576 ptr 0xffffd55a47200000
+[loop-mtp]   1 forward T=256 ...
+[loop-ngram]  25 forward T=256 ...
+[loop-ngram]  25 forward done 1.290s
+[loop-mtp]   1 forward done 1.290s
+[loop-mtp]   2 draft k=3 ...
+[loop-mtp]   2 draft done 1.521s
+[loop-mtp]   3 verify T=4 ...
+[loop-ngram]  26 verify T=4 ...
+[verify-after-graph]   5 verify T=4 ...
+[verify-after-graph]   5 verify done 0.054s
+[loop-ngram]  26 verify done 0.054s
+[loop-mtp]   3 verify done 0.054s
+[loop-mtp]   4 rollback keep=257 ...
+[loop-ngram]  27 rollback keep=257 ...
+[verify-after-graph]   6 rollback keep=257 ...
+[verify-after-graph]   6 rollback done 0.001s
+[loop-ngram]  27 rollback done 0.001s
+[loop-mtp]   4 rollback done 0.001s
+[loop-mtp]   5 accept  ...
+[loop-mtp]   5 accept done 0.001s
+[loop-mtp]   6 draft k=3 ...
+[loop-mtp]   6 draft done 0.019s
+[loop-mtp]   7 verify T=4 ...
+[loop-ngram]  28 verify T=4 ...
+[verify-after-graph]   7 verify T=4 ...
+[verify-after-graph]   7 verify done 0.051s
+[loop-ngram]  28 verify done 0.051s
+[loop-mtp]   7 verify done 0.051s
+[loop-mtp]   8 rollback keep=260 ...
+[loop-ngram]  29 rollback keep=260 ...
+[verify-after-graph]   8 rollback keep=260 ...
+[verify-after-graph]   8 rollback done 0.001s
+[loop-ngram]  29 rollback done 0.001s
+[loop-mtp]   8 rollback done 0.001s
+[loop-mtp]   9 accept  ...
+[loop-mtp]   9 accept done 0.007s
+[loop-mtp]  10 draft k=3 ...
+[loop-mtp]  10 draft done 0.010s
+[loop-mtp]  11 verify T=4 ...
+[loop-ngram]  30 verify T=4 ...
+[verify-after-graph]   9 verify T=4 ...
+[verify-after-graph]   9 verify done 0.051s
+[loop-ngram]  30 verify done 0.051s
+[loop-mtp]  11 verify done 0.051s
+[loop-mtp]  12 rollback keep=264 ...
+[loop-ngram]  31 rollback keep=264 ...
+[verify-after-graph]  10 rollback keep=264 ...
+[verify-after-graph]  10 rollback done 0.001s
+[loop-ngram]  31 rollback done 0.001s
+[loop-mtp]  12 rollback done 0.001s
+[loop-mtp]  13 accept  ...
+[loop-mtp]  13 accept done 0.003s
+[loop-mtp] kind=mtp path=graph gen=8 3.01s = 2.7 tok/s (with the per-op syncs)
+[loop-mtp] ctx=264 n_past=264 blocks=3 drafted=9 accepted=5 drafter.steps=9 drafter.desync=0
+PHASE loop-mtp ok in 4.3s 01:32:02
+[buf loop-mtp] ag_in/float32 numel   1048576 ptr 0xffffd55a46a00000
+[buf loop-mtp] ag_out/float32 numel   1048576 ptr 0xffffd55a46e00000
+[buf loop-mtp] ar/float32 numel   1310720 ptr 0xffffd55ab2200000
+[buf loop-mtp] bc/  int32 numel   1048576 ptr 0xffffd55a47200000
+1 passed in 78.16s (0:01:18)
+-- spec_bench mtp-k3-fused start 01:32:12 (timeout 1500)
+== spec_bench mtp-k3-fused try 1 exit 1 (01:33:59, +4m)
+[Qwen3.8-27B-Q8_0] fused, ctx 1024, max_tokens 256, spec mtp k=3, head auto, warmup 1
+[spec_bench] watch every 120s (stacks after two ticks without motion)
+[spec_bench]   encode [code-write] t+0s
+[spec_bench]   off warmup [code-write] t+0s
+[spec_bench]   off run [code-write] t+31s
+[spec_bench]   on warmup [code-write] t+44s
+[rank1]: Traceback (most recent call last):
+[rank1]: RuntimeError: level_zero backend failed with error: 40 (UR_RESULT_ERROR_OUT_OF_RESOURCES)
+Traceback (most recent call last):
+    raise ChildFailedError(
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+bench/spec_bench.py FAILED
+------------------------------------------------------------
+Failures:
+[1]:
+  time      : 2026-12-04_01:33:58
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : -15 (pid: 400467)  (SIGTERM)
+  error_file: <N/A>
+  traceback : Signal 15 (SIGTERM) received by PID 400467
+------------------------------------------------------------
+Root Cause (first observed failure):
+[0]:
+  time      : 2026-12-04_01:33:58
+  host      : ubuntu
+  rank      : 1 (local_rank: 1)
+  exitcode  : 1 (pid: 400468) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+!! firma di trasporto (S31/S33-2): niente misurato, ritento una volta (01:33:59)
+-- spec_bench mtp-k3-fused start 01:33:59 (timeout 1500)
+== spec_bench mtp-k3-fused try 2 exit 124 (01:58:59, +29m)
+[Qwen3.8-27B-Q8_0] fused, ctx 1024, max_tokens 256, spec mtp k=3, head auto, warmup 1
+[spec_bench] watch every 120s (stacks after two ticks without motion)
+[spec_bench]   encode [code-write] t+0s
+[spec_bench]   off warmup [code-write] t+0s
+[spec_bench]   off run [code-write] t+33s
+[spec_bench]   on warmup [code-write] t+46s
+[spec_bench] watch: [code-write] on warmup t+120s (74s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: [code-write] on warmup t+240s (194s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: [code-write] on warmup t+360s (314s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 240s -> stacks
+[spec_bench] watch: [code-write] on warmup t+480s (434s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 360s -> stacks
+[spec_bench] watch: [code-write] on warmup t+600s (554s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 480s -> stacks
+[spec_bench] watch: [code-write] on warmup t+720s (674s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 600s -> stacks
+[spec_bench] watch: [code-write] on warmup t+840s (794s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 720s -> stacks
+[spec_bench] watch: [code-write] on warmup t+960s (914s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 840s -> stacks
+[spec_bench] watch: [code-write] on warmup t+1080s (1034s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 960s -> stacks
+[spec_bench] watch: [code-write] on warmup t+1200s (1154s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 1080s -> stacks
+[spec_bench] watch: [code-write] on warmup t+1320s (1274s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 1200s -> stacks
+[spec_bench] watch: [code-write] on warmup t+1440s (1394s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 1320s -> stacks
+Traceback (most recent call last):
+    )(*cmd_args)
+    ~^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+    return launch_agent(
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+    result = agent.run()
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 401091 got signal: 15
+!! non e' la firma di trasporto: ritentare non servirebbe
+!! braccio mtp-k3-fused rosso
+-- spec_bench mtp-k3 start 01:59:00 (timeout 1500)
+== spec_bench mtp-k3 try 1 exit 124 (02:24:01, +54m)
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 256, spec mtp k=3, head auto, warmup 1
+[spec_bench] watch every 120s (stacks after two ticks without motion)
+[spec_bench]   encode [code-write] t+0s
+[spec_bench]   off warmup [code-write] t+0s
+[spec_bench]   off run [code-write] t+27s
+[spec_bench]   on warmup [code-write] t+35s
+[spec_bench] watch: [code-write] on warmup t+120s (85s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 121
+[spec_bench] watch: [code-write] on warmup t+240s (205s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: [code-write] on warmup t+360s (325s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: [code-write] on warmup t+480s (445s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125Current thread 0x
+[spec_bench] watch: STUCK in on warmup [code-write] for 240s -> stacks  File 
+[spec_bench] watch: [code-write] on warmup t+600s (565s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 360s -> stacks
+[spec_bench] watch: [code-write] on warmup t+720s (685s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 480s -> stacks
+[spec_bench] watch: [code-write] on warmup t+840s (805s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 600s -> stacks
+[spec_bench] watch: [code-write] on warmup t+960s (925s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 720s -> stacks
+[spec_bench] watch: [code-write] on warmup t+1080s (1045s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 840s -> stacks
+[spec_bench] watch: [code-write] on warmup t+1200s (1165s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 960s -> stacks
+[spec_bench] watch: [code-write] on warmup t+1320s (1285s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 1080s -> stacks
+[spec_bench] watch: [code-write] on warmup t+1440s (1405s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 3, SpecController.accepted 0, SpecController.blocks 0, SpecController.drafted 0, n_past 125
+[spec_bench] watch: STUCK in on warmup [code-write] for 1200s -> stacks
+Traceback (most recent call last):
+    )(*cmd_args)
+    ~^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+    return launch_agent(
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+    result = agent.run()
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 402512 got signal: 15
+!! non e' la firma di trasporto: ritentare non servirebbe
+!! braccio mtp-k3 rosso
+-- spec_bench mtp-adaptive-k3 start 02:24:01 (timeout 525)
+== spec_bench mtp-adaptive-k3 try 1 exit 124 (02:32:47, +63m)
+[Qwen3.8-27B-Q8_0] graph, ctx 1024, max_tokens 256, spec mtp adaptive k<=3, head auto, warmup 1
+[spec_bench] watch every 120s (stacks after two ticks without motion)
+[spec_bench]   encode [code-write] t+0s
+[spec_bench]   off warmup [code-write] t+0s
+[spec_bench]   off run [code-write] t+25s
+[spec_bench]   on warmup [code-write] t+34s
+[spec_bench] watch: [code-write] on warmup t+120s (86s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 124
+[spec_bench] watch: [code-write] on warmup t+240s (206s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127
+[spec_bench] watch: [code-write] on warmup t+360s (326s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127
+[spec_bench] watch: [code-write] on warmup t+480s (447s in this phase), MTPDrafter.desync 0, MTPDrafter.steps 4, SpecController.accepted 1, SpecController.blocks 2, SpecController.drafted 2, n_past 127
+[spec_bench] watch: STUCK in on warmup [code-write] for 240s -> stacks
+Traceback (most recent call last):
+    )(*cmd_args)
+    ~^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 197, in __call__
+    return launch_agent(
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 377, in launch_agent
+    result = agent.run()
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/metrics/api.py", line 134, in wrapper
+    result = f(*args, **kwargs)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 744, in run
+    result = self._invoke_run(role)
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/agent/server/api.py", line 922, in _invoke_run
+    time.sleep(monitor_interval)
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/elastic/multiprocessing/api.py", line 86, in _terminate_process_handler
+    raise SignalException(f"Process {os.getpid()} got signal: {sigval}", sigval=sigval)
+torch.distributed.elastic.multiprocessing.api.SignalException: Process 404535 got signal: 15
+!! non e' la firma di trasporto: ritentare non servirebbe
+!! braccio mtp-adaptive-k3 rosso
+!! budget: ngram-k3 e i bracci che seguono saltano (02:32:47, restano -1s)
+-- headmem start 02:32:47
+== headmem exit 0 (02:33:02)
+[mem] ctx 8192 world 2: head kv (2, 2, 8192, 256) torch.float16 = 16.0 MB/rank (32.0 MB su 2 rank)
+[mem] target {"weights": 13631.6, "cache": 330.8, "scratch": 0.0, "spec": 0.0, "device_total": 13962.4} MB/rank
+[mem] device free 16.84 GB of 31.89 GB (head kv = 0.0484 of the target's cache)
+== table exit 1 (02:33:02)
+
+[tab] === i 6 prompt golden ===
+[tab] bracci senza JSON: ['mtp-k3', 'mtp-adaptive-k3', 'ngram-k3', 'mtp-adaptive-k7', 'mtp-k3-fused'] -> niente tabella per questi
+
+[tab] === i prompt senza ragionamento ===
+[tab] bracci senza JSON: ['mtp-k3-nothink'] -> niente tabella per questi
+!! la tabella non e' verde (bruchi MTP sotto 0,97x o mancanti)
+-- llama-server off start 02:33:02
+== up (02:33:17): llama-server up on 8091 
+== llama off exit 0 (02:34:19)
+[llama off] code-write: pred 256 tok/s 18.928529435867468 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] code-edit: pred 256 tok/s 18.748615911001863 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] summarize: pred 256 tok/s 18.692150542915346 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] chat-it: pred 20 tok/s 18.969345537611222 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] chat-en: pred 27 tok/s 18.966182567014453 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] json-extract: pred 256 tok/s 18.839866161590788 draft 0.0/0.0 = None in 0.0 steps per_pos {}
+[llama off] wrote llama-off.json
+== llama off exit 0 (02:34:19)
+-- llama-server on start 02:34:21
+== up (02:34:36): llama-server up on 8091 
+== llama on exit 0 (02:35:36)
+[llama on] code-write: pred 256 tok/s 26.59576132400583 draft 175.0/240.0 = 0.7292 in 80.0 steps per_pos {'0': 73.0, '1': 54.0, '2': 48.0}
+[llama on] code-edit: pred 256 tok/s 27.3151724214022 draft 177.0/232.0 = 0.7629 in 78.0 steps per_pos {'0': 67.0, '1': 59.0, '2': 51.0}
+[llama on] summarize: pred 256 tok/s 24.592853258977403 draft 168.0/258.0 = 0.6512 in 86.0 steps per_pos {'0': 71.0, '1': 54.0, '2': 43.0}
+[llama on] chat-it: pred 8 tok/s 14.652996119049313 draft 3.0/12.0 = 0.25 in 4.0 steps per_pos {'0': 2.0, '1': 1.0, '2': 0.0}
+[llama on] chat-en: pred 256 tok/s 19.623054210649563 draft 145.0/327.0 = 0.4434 in 109.0 steps per_pos {'0': 70.0, '1': 48.0, '2': 27.0}
+[llama on] json-extract: pred 256 tok/s 29.320003578190242 draft 182.0/216.0 = 0.8426 in 72.0 steps per_pos {'0': 68.0, '1': 58.0, '2': 56.0}
+[llama on] wrote llama-on.json
+== llama on exit 0 (02:35:36)
+== llama on-nothink exit 0 (02:35:51)
+[llama on-nothink] count30: pred 115 tok/s 31.84726721114319 draft 84.0/90.0 = 0.9333 in 30.0 steps per_pos {'0': 28.0, '1': 28.0, '2': 28.0}
+[llama on-nothink] translate: pred 20 tok/s 26.722887872168958 draft 13.0/18.0 = 0.7222 in 6.0 steps per_pos {'0': 5.0, '1': 5.0, '2': 3.0}
+[llama on-nothink] jsonline: pred 142 tok/s 27.80182778285944 draft 98.0/129.0 = 0.7597 in 43.0 steps per_pos {'0': 37.0, '1': 33.0, '2': 28.0}
+[llama on-nothink] square-fn: pred 21 tok/s 24.256419461410463 draft 13.0/21.0 = 0.619 in 7.0 steps per_pos {'0': 5.0, '1': 4.0, '2': 4.0}
+[llama on-nothink] capital: pred 70 tok/s 26.42966281495827 draft 47.0/66.0 = 0.7121 in 22.0 steps per_pos {'0': 19.0, '1': 17.0, '2': 11.0}
+[llama on-nothink] wrote llama-on-nothink.json
+0.27.300.728 I slot print_timing: id  0 | task 1 | draft acceptance = 0.72917 (  175 accepted /   240 generated), mean len =  3.19
+0.38.196.916 I slot print_timing: id  1 | task 86 | draft acceptance = 0.76293 (  177 accepted /   232 generated), mean len =  3.27
+0.50.487.162 I slot print_timing: id  2 | task 169 | draft acceptance = 0.65116 (  168 accepted /   258 generated), mean len =  2.95
+0.51.789.582 I slot print_timing: id  3 | task 262 | draft acceptance = 0.25000 (    3 accepted /    12 generated), mean len =  1.75
+1.05.470.234 I slot print_timing: id  0 | task 271 | draft acceptance = 0.44343 (  145 accepted /   327 generated), mean len =  2.33
+1.15.208.717 I slot print_timing: id  1 | task 386 | draft acceptance = 0.84259 (  182 accepted /   216 generated), mean len =  3.53
+1.19.280.220 I slot print_timing: id  2 | task 464 | draft acceptance = 0.93333 (   84 accepted /    90 generated), mean len =  3.80
+1.20.412.882 I slot print_timing: id  3 | task 499 | draft acceptance = 0.72222 (   13 accepted /    18 generated), mean len =  3.17
+1.25.893.296 I slot print_timing: id  0 | task 510 | draft acceptance = 0.75969 (   98 accepted /   129 generated), mean len =  3.28
+1.27.136.025 I slot print_timing: id  1 | task 558 | draft acceptance = 0.61905 (   13 accepted /    21 generated), mean len =  2.86
+1.30.137.845 I slot print_timing: id  2 | task 570 | draft acceptance = 0.71212 (   47 accepted /    66 generated), mean len =  3.14
+== compare exit 2 (02:35:53)
+[cmp golden] INCONCLUSIVE: mancano mtp-k3.json
+[cmp senza-ragionamento] INCONCLUSIVE: mancano mtp-k3-nothink.json
+!! il confronto di accettazione non è verde (rc=2)
+== regress qwen35-27b exit 0 (02:37:01)
+== regress qwen35-27b: ours --ref (fused) 02:35:53
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+== ours exit 0 (02:36:31)
+== regress qwen35-27b: ppl 02:36:31
+== ppl exit 0 (02:37:01)
+Final estimate: PPL = 1.0167 +/- 0.00624  (2040 scored tokens, 13.5s)
+chat-it: max |dp| 1.85e-05 over top-10
+chat-en: max |dp| 4.76e-05 over top-10
+code: max |dp| 2.33e-06 over top-10
+raw: max |dp| 6.70e-06 over top-10
+ppl: baseline 1.0167, now 1.0167, rel diff 0.000%
+PASS
+PASS
+== canary gemma4 exit 0 (02:38:55)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 9.9s)
+chat-it: max |dp| 0.00e+00 over top-10
+chat-en: max |dp| 0.00e+00 over top-10
+code: max |dp| 0.00e+00 over top-10
+raw: max |dp| 0.00e+00 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== tests/gpu exit 0 (02:49:44)
+268 passed, 7 skipped, 1 warning in 643.64s (0:10:43)
+ 02:49:44 up 17:20,  3 users,  load average: 5.03, 2.90, 3.11
+total 396
+-rw-rw-r-- 1 alvise alvise  7404 Dec  4 02:32 bench-mtp-adaptive-k3-1.log
+-rw-rw-r-- 1 alvise alvise  7404 Dec  4 02:32 bench-mtp-adaptive-k3.log
+-rw-rw-r-- 1 alvise alvise 27494 Dec  4 02:24 bench-mtp-k3-1.log
+-rw-rw-r-- 1 alvise alvise  9054 Dec  4 01:33 bench-mtp-k3-fused-1.log
+-rw-rw-r-- 1 alvise alvise 29805 Dec  4 01:58 bench-mtp-k3-fused-2.log
+-rw-rw-r-- 1 alvise alvise 29805 Dec  4 01:58 bench-mtp-k3-fused.log
+-rw-rw-r-- 1 alvise alvise 27494 Dec  4 02:24 bench-mtp-k3.log
+-rw-rw-r-- 1 alvise alvise   818 Dec  4 02:38 canary.log
+-rw-rw-r-- 1 alvise alvise   114 Dec  4 02:35 compare.log
+-rw-rw-r-- 1 alvise alvise  5076 Dec  4 02:35 compare.py
+-rw-rw-r-- 1 alvise alvise  1014 Dec  4 02:33 headmem.log
+-rw-rw-r-- 1 alvise alvise  1118 Dec  4 02:32 headmem.py
+-rw-rw-r-- 1 alvise alvise    70 Dec  4 02:34 llama-off-chat-en.txt
+-rw-rw-r-- 1 alvise alvise    34 Dec  4 02:34 llama-off-chat-it.txt
+-rw-rw-r-- 1 alvise alvise  1099 Dec  4 02:33 llama-off-code-edit.txt
+-rw-rw-r-- 1 alvise alvise   721 Dec  4 02:33 llama-off-code-write.txt
+-rw-rw-r-- 1 alvise alvise  3279 Dec  4 02:33 llama-off-first-response.json
+-rw-rw-r-- 1 alvise alvise  2937 Dec  4 02:34 llama-off.json
+-rw-rw-r-- 1 alvise alvise   480 Dec  4 02:34 llama-off-json-extract.txt
+-rw-rw-r-- 1 alvise alvise   643 Dec  4 02:34 llama-off.log
+-rw-rw-r-- 1 alvise alvise  1049 Dec  4 02:34 llama-off-summarize.txt
+-rw-rw-r-- 1 alvise alvise  1026 Dec  4 02:35 llama-on-chat-en.txt
+-rw-rw-r-- 1 alvise alvise    17 Dec  4 02:35 llama-on-chat-it.txt
+-rw-rw-r-- 1 alvise alvise  1065 Dec  4 02:34 llama-on-code-edit.txt
+-rw-rw-r-- 1 alvise alvise   952 Dec  4 02:34 llama-on-code-write.txt
+-rw-rw-r-- 1 alvise alvise  3546 Dec  4 02:34 llama-on-first-response.json
+-rw-rw-r-- 1 alvise alvise  3491 Dec  4 02:35 llama-on.json
+-rw-rw-r-- 1 alvise alvise   467 Dec  4 02:35 llama-on-json-extract.txt
+-rw-rw-r-- 1 alvise alvise   852 Dec  4 02:35 llama-on.log
+-rw-rw-r-- 1 alvise alvise   277 Dec  4 02:35 llama-on-nothink-capital.txt
+-rw-rw-r-- 1 alvise alvise   130 Dec  4 02:35 llama-on-nothink-count30.txt
+-rw-rw-r-- 1 alvise alvise  2278 Dec  4 02:35 llama-on-nothink-first-response.json
+-rw-rw-r-- 1 alvise alvise  2907 Dec  4 02:35 llama-on-nothink.json
+-rw-rw-r-- 1 alvise alvise   517 Dec  4 02:35 llama-on-nothink-jsonline.txt
+-rw-rw-r-- 1 alvise alvise   753 Dec  4 02:35 llama-on-nothink.log
+-rw-rw-r-- 1 alvise alvise    66 Dec  4 02:35 llama-on-nothink-square-fn.txt
+-rw-rw-r-- 1 alvise alvise    66 Dec  4 02:35 llama-on-nothink-translate.txt
+-rw-rw-r-- 1 alvise alvise  1144 Dec  4 02:35 llama-on-summarize.txt
+-rw-rw-r-- 1 alvise alvise  3898 Dec  4 02:33 llamarun.py
+-rw-rw-r-- 1 alvise alvise 14368 Dec  4 02:35 llama-server-8091.log
+-rw-rw-r-- 1 alvise alvise 14368 Dec  4 02:35 llama-server.log
+-rw-rw-r-- 1 alvise alvise    24 Dec  4 02:33 llama-start-off.log
+-rw-rw-r-- 1 alvise alvise    24 Dec  4 02:34 llama-start-on.log
+-rw-rw-r-- 1 alvise alvise    98 Dec  4 01:30 llama-version.log
+-rw-rw-r-- 1 alvise alvise  7939 Dec  4 01:32 localizer.log
+-rw-rw-r-- 1 alvise alvise   109 Dec  4 01:32 localizer-pytest.log
+-rw-rw-r-- 1 alvise alvise  7936 Dec  4 02:49 localizer-suite.log
+drwxrwxr-x 2 alvise alvise  4096 Dec  4 01:30 prompts
+-rw-rw-r-- 1 alvise alvise  2499 Dec  4 01:30 prompts-diag.json
+-rw-rw-r-- 1 alvise alvise   200 Dec  4 01:30 prompts.log
+drwxrwxr-x 2 alvise alvise  4096 Dec  4 01:30 prompts-nothink
+-rw-rw-r-- 1 alvise alvise   658 Dec  4 01:30 prompts-nothink.json
+-rw-rw-r-- 1 alvise alvise  2124 Dec  4 01:30 pytest-cpu.log
+-rw-rw-r-- 1 alvise alvise   753 Dec  4 02:49 pytest-gpu.log
+-rw-rw-r-- 1 alvise alvise   822 Dec  4 02:37 regress-qwen35-27b.log
+-rw-rw-r-- 1 alvise alvise   280 Dec  4 02:33 table.log
+-rw-rw-r-- 1 alvise alvise  5614 Dec  4 02:33 table.py
+== end 02:49:44 (+79m) job_rc=1
