@@ -1090,6 +1090,10 @@ come non applicabile.
 
 **Trappole.** `--spec auto` sceglie dal modello e dai file, mai da una misura di
 tempo (3.4). Se un drafter manca, il programma avvisa e prosegue senza.
+S36 è chiusa senza tabella (decisione C, 2026-12-04): su Qwen3.8-27B ogni ciclo
+speculativo perde il dispositivo, quindi `--spec auto` dà `off` per qwen35 e nessun
+job di S39 lancia bracci speculativi su qwen35 (report S36, «Note per le sezioni
+successive»).
 
 **Fatto quando.** Tutto verde e documentato.
 
