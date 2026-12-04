@@ -4,7 +4,9 @@ Validated end-to-end on the reference PC (2× Intel Arc Pro B70 31.9 GiB,
 63.6 GiB host RAM, tensor parallel over 2 GPUs). All numbers below come from
 the final validation (`docs/plans/pynference/reports/S28.md`, jobs S28-2/3/6/7,
 2026-11-22), measured with `bench/decode_profile.py --mode graph --no-profile`
-(2 ranks) and `scripts/regress.sh`.
+(2 ranks) and `scripts/regress.sh`. The speculative-decoding numbers come from
+the re-validation of the same code with speculation in it
+(`docs/plans/pynference/reports/S39.md`, job S39-2, 2026-12-04).
 
 Start any model the same way, one process per GPU:
 
@@ -45,9 +47,11 @@ lengths; 2000-token prompts run fine.
 
 ## Recommended options
 
-- **Gemma-4-31B**: defaults (`--decode graph`, `--ctx 8192`). Reference
-  model of the project: bit-exact regression canary (`scripts/regress.sh
-  gemma4`).
+- **Gemma-4-31B**: defaults (`--decode graph`, `--ctx 8192`), plus
+  `--spec auto` for chat and the server: it picks the nextn head that sits
+  beside the model and is worth ~1.8× on the golden prompts (see
+  "Speculative decoding" below). Reference model of the project: bit-exact
+  regression canary (`scripts/regress.sh gemma4`).
 - **Qwen3.8-27B**: defaults. It is a reasoning model: the answer arrives in
   `reasoning_content` first (in the server response) — the CLI hides it unless
   you pass `--show-reasoning`, and `--no-reasoning` renders a non-thinking
@@ -64,6 +68,70 @@ lengths; 2000-token prompts run fine.
 - Sampling defaults (temp/top-k/top-p) come from each GGUF when not given;
   `--temp 0` is greedy.
 
+## Speculative decoding (`--spec`)
+
+Same options on the CLI and on the server. Every proposal is checked by the
+target model itself in one `verify` pass, so the answer is the answer the model
+would have given token at a time — with sampling too: the same `Sampler` draws
+each position and a proposal is kept when it matches (no rejection sampling).
+A model that cannot verify a block says so and generates token at a time.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--spec off\|ngram\|mtp\|auto` | `off` | drafter: n-gram proposes what the context already repeated, `mtp` runs the nextn head the model ships beside itself, `auto` picks between them (or neither) **from the model and its files only** — never from a timing measurement |
+| `--spec-k N` | `3` | tokens proposed per cycle. In chat and on the server the controller is adaptive and this is the **ceiling** it may ask for; either way it is capped at `spec_max - 1` (7 on Gemma) |
+| `--spec-draft-model FILE` | the head beside the model | nextn head GGUF for `mtp` (Gemma: `/nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q8_0.gguf`); a missing head asked for by name is an error, a missing head under `auto` falls back to n-gram with a note naming the path |
+
+What `auto` resolves to, and why (all of this is a start-up note in the log, e.g.
+`speculation: mtp, k=1` or `--spec auto: ... continuing without speculation`):
+
+| Model | `--spec auto` | Why |
+|---|---|---|
+| Gemma-4-31B | `mtp` | it has a nextn head; `ngram` if that file is not there |
+| Qwen3.8-27B | `off` | it can verify a block, but on this PC every speculative cycle loses the device (report S36, decision C) |
+| gpt-oss-120b | `off` | no `verify` yet (`spec_max` 0), and a 2–4-row block costs 5.9–9.1 decodes/token on a MoE (report S37) |
+| Qwen3.8-Flash-Next | `off` | same |
+
+Measured on Gemma-4-31B (the only model with a drafter today): `bench/spec_bench.py`,
+256 greedy tokens, the 6 golden prompts, 2 ranks, `--decode graph`, `off` measured in
+the same process on the same model (report S39, job S39-2, 2026-12-04). Each cell is
+`speedup  tok/s`; the last two arms run the adaptive controller that chat and the
+server use, with `--spec-k` as its ceiling.
+
+| prompt | off tok/s | n-gram k=3 | MTP k=3 | MTP adaptive k≤3 | MTP adaptive k≤7 |
+|---|---|---|---|---|---|
+| code-write | 28.33 | x1.14 32.4 | x2.05 58.0 | x2.04 57.8 | x2.04 57.8 |
+| code-edit | 27.20 | x1.77 48.0 | x2.05 55.7 | x2.04 55.5 | x2.04 55.6 |
+| summarize | 26.78 | x1.94 51.9 | x2.01 53.9 | x2.01 53.9 | x2.01 53.9 |
+| chat-it | 28.61 | x1.07 30.6 | x1.43 41.1 | **x1.52 43.5** | **x1.52 43.5** |
+| chat-en | 28.63 | x1.06 30.4 | x1.60 45.9 | x1.62 46.4 | x1.62 46.3 |
+| json-extract | 27.96 | x1.73 48.3 | x1.79 50.0 | x1.77 49.6 | x1.78 49.8 |
+| **mean / worst prompt** | – | x1.45 / x1.06 | x1.82 / x1.43 | **x1.83 / x1.52** | x1.84 / x1.52 |
+
+Limits worth knowing:
+
+- **No prompt is slower than `off`** (worst cell x1.06, the n-gram arm on a fresh
+  chat, where there is nothing to repeat). The adaptive controller never asks for
+  more than the fixed one does: it wins on the two chats (x1.43 → x1.52) by shortening
+  and skipping proposals where they do not land, and is cell-for-cell the same where
+  k = 3 already worked.
+- **Raising the ceiling buys nothing.** With `--spec-k 7` the controller never
+  actually went above k = 3 on any of the six prompts: the ceiling is a permission,
+  not a request.
+- **Text can differ by one token where the model was undecided.** Two prompts of the
+  six flip at a near tie (logit gap 0.002–0.008 on the deciding row); the same two
+  paths with no drafter at all (`--control-decode`) flip at the same places or
+  earlier, so it is the sampler's own 1-ulp noise, not the speculation (contract
+  C12). `bench/spec_bench.py` prints the row, the gap and the control for each.
+- **Captured widths**: `verify` runs on a captured graph at widths 2 and 3
+  (`Gemma4.verify_graph_ts`); a wider block runs eager, and the adaptive controller
+  prices that (the `SPEC_COST` table measured in report S34) — one more reason the
+  ceiling of `--spec-k` rarely gets used.
+
+Re-measure with `bench/spec_bench.py`; check a *running server* against a greedy
+reference with `bench/spec_server_probe.py` (streaming, stop strings, `max_tokens`,
+temperature, two requests in a row, and that the log names the drafter `auto` chose).
+
 ## Verification status
 
 All four pass the final validation: the two dense models pass the strict
@@ -72,4 +140,8 @@ regression (`scripts/regress.sh`, top-10 probabilities vs llama.cpp golden,
 (`bench/compare_probs.py diff --strict`: 24/24 greedy tokens identical on all
 4 prompts; gpt-oss ppl 1.6083 vs llama 1.5995, Flash-Next 1.0005 vs 1.0002).
 Their rigid `regress.sh` snapshots deviate only by the documented ~1-ULP bf16
-cross-process noise. `pytest tests/gpu`: 142 passed, 7 skipped.
+cross-process noise. All of it was re-run with the speculative code in the
+tree (reports S29–S39): both MoE C8 gates and the two dense regressions are
+green in job S39-1, and the Gemma canary again in job S39-2, which also ran
+`pytest tests/gpu`: **268 passed, 7 skipped** (`GEMMA_VERIFY_LEVEL=short`; the
+suite was 142 before the speculative work).

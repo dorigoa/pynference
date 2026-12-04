@@ -27,8 +27,8 @@ GGUF), `--ctx` max context, `--decode graph|fused|torch` decode path,
 `--n-probs N` prints the top-N probabilities.
 
 Supported (all verified against llama.cpp, `--decode graph` on 2× B70):
-Gemma-4-31B Q8_0 (~29 tok/s decode, ~890 tok/s prefill), Qwen3.8-27B Q8_0
-(~33/~404), gpt-oss-120b MXFP4 (~5.8/~364, experts streamed from a pinned
+Gemma-4-31B Q8_0 (~29 tok/s decode, ~50 with `--spec auto`, ~890 tok/s prefill),
+Qwen3.8-27B Q8_0 (~33/~404), gpt-oss-120b MXFP4 (~5.8/~364, experts streamed from a pinned
 host cache), Qwen3.8-Flash-Next MoE IQ4_XS (~9.3/68, 4 shards). Per-model
 files, memory and options: [docs/models.md](docs/models.md).
 
@@ -43,13 +43,19 @@ Rank 0 reads your lines; the others follow. Commands: `/reset` (new
 conversation), `/system TEXT`, `/exit`. `--script FILE` feeds one user turn per
 line (for tests), `-n` max answer tokens, `--temp 0` for greedy. After each
 answer a line reports the new prompt tokens (conversation history is reused,
-only the new tail is prefilled) and tok/s, plus — with `--spec ngram` — how many
-of the proposed tokens the model confirmed. `--spec off|ngram` (default `off`)
-and `--spec-k N` (default 3) turn on speculative decoding: the n-gram drafter
-proposes up to N tokens the conversation already repeated, `verify` checks them
-in one pass, and the answer stays exactly the same. A model without `verify`
-warns and generates token at a time. `python -m pynference.cli generate`
-takes the same options as `python -m pynference.generate`.
+only the new tail is prefilled) and tok/s, plus — with any drafter — how many
+of the proposed tokens the model confirmed. `--spec off|ngram|mtp|auto` (default
+`off`) and `--spec-k N` (default 3) turn on speculative decoding: `ngram`
+proposes up to N tokens the conversation already repeated, `mtp` runs the nextn
+head the model ships beside itself, and `auto` chooses between them — or
+neither — from the model and its files, never from a timing measurement. `verify`
+checks every proposal in one pass, so the answer is the answer you would have got
+token at a time, sampling included; a model without `verify` warns and generates
+token at a time. On Gemma-4-31B `--spec auto` resolves to `mtp` and is worth
+~1.8× on the six golden prompts, with no prompt slower than `off`: options,
+numbers and limits are in [docs/models.md](docs/models.md).
+`python -m pynference.cli generate` takes the same options as
+`python -m pynference.generate`.
 
 With `--decode graph` (the default) the `verify` pass is captured as a graph too,
 at the two widths of `Gemma4.verify_graph_ts` (`(2, 3)`): the first block of a
@@ -83,8 +89,12 @@ usual OpenAI fields (`messages`, `max_tokens` / `max_completion_tokens`,
 `temperature`, `top_p`, `top_k`, `min_p`, `seed`, `stop`, `stream`), including
 SSE streaming (`delta` chunks, `data: [DONE]`) and `usage`. One request at a
 time; the others queue. Defaults: `--ctx 8192`, `-n 512` max tokens (overridden
-per request), `--decode graph`, `--spec off` (`--spec ngram --spec-k 3` verifies
-n-gram proposals for every request, same answers as `--spec off`, see Chat).
+per request), `--decode graph`, `--spec off` (`--spec auto` runs the drafter that
+model can verify for every request — the log says `speculation: mtp, k=1` — and
+serves the same answers as `--spec off`, see Chat). `bench/spec_server_probe.py`
+checks a running server against a greedy reference over plain HTTP: streaming and
+not, a stop string, `max_tokens`, temperature, two requests in a row, and that the
+log names the drafter `auto` picked.
 Stop with Ctrl-C / SIGTERM on rank 0 (waits for the running request, then all
 ranks exit with "server stopped cleanly").
 
@@ -110,6 +120,9 @@ timed:
 ```bash
 scripts/remote.sh 'torchrun --nproc_per_node=2 bench/spec_bench.py \
     -m /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf --spec ngram --spec-k 3'
+scripts/remote.sh 'torchrun --nproc_per_node=2 bench/spec_bench.py \
+    -m /nvme/gguf/gemma-4/gemma-4-31B-it-Q8_0.gguf \
+    --spec mtp --spec-draft-model /nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q8_0.gguf --adaptive'
 ```
 
 One JSON line per prompt (`tok_s_off`, `tok_s_on`, `speedup`, `drafted`,
@@ -127,16 +140,27 @@ then asks the *same* question of two paths with no drafter in them (untimed,
 after the measurements) and puts the answer in the JSON's `control`: if the text
 moves there too, `verify` is not the one who moved it.
 
-Options: `--spec ngram` (the drafter; `off` is not offered — the bench *is* the
-comparison), `--spec-k 3`, `--ctx 1024`, `--max-tokens 256`,
-`--decode graph|fused|torch`, `--warmup 1` (discarded runs of each measured
-run: the first block of a graph width pays its capture, so it is excluded
-unless you ask for it with `--warmup 0`), `--control-decode fused,torch`
-(`""` skips that reading). Greedy only. Goals: mean speedup
-≥ 1.5× on Gemma (≥ 1.3× on Qwen3.8-27B with MTP) and no prompt below 0.97×;
-they are read out, never enforced. Exit code 1 if a prompt was skipped or its
-two answers differ, 2 if the model cannot verify a block or `--control-decode`
-names a path `--decode` does not offer.
+Options: `--spec ngram|mtp` (the drafter; `off` is not offered — the bench *is*
+the comparison), `--spec-k 3`, `--adaptive` (the controller picks k up to
+`--spec-k`, which is what chat and the server do by default; without it k is
+pinned, so a fixed arm stays comparable with the runs published before),
+`--spec-draft-model FILE` (the nextn head), `--ctx 1024`, `--max-tokens 256`,
+`--decode graph|fused|torch`, `--head auto|graph|fused|torch` (which path the
+MTP head steps on), `--warmup 1` (discarded runs of each measured run: the first
+block of a graph width pays its capture, so it is excluded unless you ask for it
+with `--warmup 0`), `--control-decode fused,torch` (`""` skips that reading),
+`--prompts FILE`, `--watch SECONDS` (a heartbeat naming the phase and the
+drafter/controller counters, with a thread dump when a tick sees nothing move),
+`--instrument` (one line per `verify`/`rollback`/`draft`). Greedy only. Goals:
+mean speedup ≥ 1.5× on Gemma and no prompt below 0.97×; they are read out, never
+enforced (the last run of the four arms, report S39: mean x1.45 n-gram,
+x1.82–x1.84 with the MTP head; worst cell x1.06 for the n-gram on a fresh chat,
+x1.52 for the adaptive MTP — the table is in
+[docs/models.md](docs/models.md)). Qwen3.8-27B is not offered a speculative arm:
+a speculative cycle on it loses the device, so `--spec auto` resolves to `off`
+there (report S36, decision C). Exit code 1 if a prompt was skipped or its two
+answers differ, 2 if the model cannot verify a block or `--control-decode` names
+a path `--decode` does not offer.
 
 ## Layout
 
@@ -154,6 +178,7 @@ names a path `--decode` does not offer.
 | `bench/compare_probs.py` | greedy tokens and top probabilities vs llama-server |
 | `bench/decode_profile.py` | decode time per token and per kernel |
 | `bench/spec_bench.py` | tokens/s with and without speculation, same answers (needs 2 GPUs) |
+| `bench/spec_server_probe.py` | OpenAI-client checks of a running server against a greedy reference (stdlib HTTP, no GPU of its own) |
 | `scripts/regress.sh <model>` | regression vs llama.cpp golden (probabilities + ppl), 4 models (needs free GPUs) |
 | `scripts/verify_gemma4.sh` | full comparison with llama.cpp for Gemma (needs free GPUs) |
 
@@ -174,7 +199,9 @@ Phase 0b (GGUF, Gemma 4): [docs/phase0b.md](docs/phase0b.md).
 ## Plan
 
 The development plan (S1–S28, all completed) is in
-[docs/plans/pynference-plan.md](docs/plans/pynference-plan.md), run in
+[docs/plans/pynference-plan.md](docs/plans/pynference-plan.md), and the
+speculative-decoding plan (S29–S39, all completed) in
+[docs/plans/pynference-spec-plan.md](docs/plans/pynference-spec-plan.md), run in
 sections by a local agent with
 `docs/plans/pynference/tools/run-sections.sh` (GPU jobs run while the LLM
 server on the PC is paused). Section reports:
