@@ -1,0 +1,38 @@
+== start 15:34:14
+ 15:34:14 up 1 day,  6:04,  3 users,  load average: 12.52, 11.82, 10.68
+== regress gemma4 exit 0 (15:41:07) (atteso 0 = canaro + C10)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== regress qwen35-27b exit 0 (15:42:49) (atteso 0)
+chat-it: max |dp| 1.85e-05 over top-10
+chat-en: max |dp| 4.76e-05 over top-10
+code: max |dp| 2.33e-06 over top-10
+raw: max |dp| 6.70e-06 over top-10
+ppl: baseline 1.0167, now 1.0167, rel diff 0.000%
+PASS
+PASS
+== gate gptoss ours/diff exit 0/0 (15:44:24) (attesi 0/0)
+   ours: 'analysisWe need to write a haiku about the sea. Haiku is 5-7-5 syll'
+code     same greedy tokens 24/24, max |dp| top-10 0.0308, mean partial KL 2.19e-04
+   ref:  '    if n <= 0:\n        raise ValueError("n must be a positive integer.")\n    a, b ='
+   ours: '    if n <= 0:\n        raise ValueError("n must be a positive integer.")\n    a, b ='
+raw      same greedy tokens 24/24, max |dp| top-10 0.0265, mean partial KL 2.30e-03
+   ref:  ' Augustus Caesar became the first emperor. The empire lasted for over 500 years, until its fall in 4'
+   ours: ' Augustus Caesar became the first emperor. The empire lasted for over 500 years, until its fall in 4'
+C8 strict: PASS
+== gate q4exp ours/diff exit 0/0 (15:47:43) (attesi 0/0)
+   ours: 'We need to respond to user: "Write a haiku about the sea." Simple. Need final only haiku.'
+code     same greedy tokens 24/24, max |dp| top-10 0.0321, mean partial KL 7.67e-04
+   ref:  '    if n < 0:\n        raise ValueError("Input must be a non-negative integer.")\n    if n'
+   ours: '    if n < 0:\n        raise ValueError("Input must be a non-negative integer.")\n    if n'
+raw      same greedy tokens 24/24, max |dp| top-10 0.0297, mean partial KL 1.76e-03
+   ref:  ' Octavian, later known as Augustus, became the first Roman emperor, marking the end of the Roman Rep'
+   ours: ' Octavian, later known as Augustus, became the first Roman emperor, marking the end of the Roman Rep'
+C8 strict: PASS
+-- spec_bench ngram-k3 start 15:47:43
+[gpu-window] timeout dopo 115 minuti
