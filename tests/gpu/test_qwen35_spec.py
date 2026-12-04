@@ -11,7 +11,9 @@ the log says which one never came back.
 `QWEN_SPEC_LEVEL` picks the phases (worker module docstring): `full` runs the seven of them at
 24 tokens, `short` the four that cost least -- the collective canary, the first `verify` after
 a decode-graph capture, and both loops at 8 tokens -- which is what the `pytest tests/gpu`
-suite of the job runs. `QWEN_SPEC_FROM=<phase>` resumes a list from anywhere.
+suite of the job runs. `QWEN_SPEC_FROM=<phase>` resumes a list from anywhere, and
+`QWEN_SPEC_LOG=<file>` keeps the worker's whole log in that file (a GPU job wants it on disk:
+see the test body).
 
 Run only inside a GPU job (2.4); skipped when the GPUs or the GGUF are missing.
 """
@@ -45,12 +47,23 @@ def digest(out: str) -> str:
 def test_qwen35_spec():
     if not os.path.exists(MODEL):
         pytest.skip(f"{MODEL} not present")
-    r = subprocess.run(
-        [sys.executable, "-m", "torch.distributed.run", "--standalone",
-         "--nproc_per_node=2", WORKER],
-        cwd=ROOT, capture_output=True, text=True, timeout=5400,
-        env={**os.environ, "QWEN_GGUF": MODEL})
-    out = r.stdout + "\n" + r.stderr
+    cmd = [sys.executable, "-m", "torch.distributed.run", "--standalone",
+           "--nproc_per_node=2", WORKER]
+    env = {**os.environ, "QWEN_GGUF": MODEL}
+    # `QWEN_SPEC_LOG=<file>` puts the worker's raw output on disk instead of in the parent's
+    # memory: a job cut by its own `timeout` would otherwise throw away the one answer it was
+    # run for (the digest below is only ever printed by a completed pytest process).
+    log = os.environ.get("QWEN_SPEC_LOG")
+    if log:
+        with open(log, "wb") as fh:
+            r = subprocess.run(cmd, cwd=ROOT, stdout=fh, stderr=subprocess.STDOUT,
+                               timeout=5400, env=env)
+        with open(log, "rb") as fh:
+            out = fh.read().decode("utf-8", "replace")
+    else:
+        r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                           timeout=5400, env=env)
+        out = r.stdout + "\n" + r.stderr
     # the level_zero/CCL backend of this machine dies *or hangs* on a collective now and
     # then (jobs S31-2/S31-4/S31-6, the Gemma verify battery four times over, and both
     # benches of S36): a run that died on this measured nothing, so it is not the loop's
