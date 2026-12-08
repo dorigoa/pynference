@@ -525,13 +525,17 @@ fi
 
 if [ "$CHECK" = 1 ]; then
   ensure_llm
-  say "Strata risponde${TUNNEL_URL:+, anche attraverso il tunnel ($TUNNEL_URL → $TUNNEL_TARGET via $HOST)}"
+  say "il server del modello risponde${TUNNEL_URL:+, anche attraverso il tunnel ($TUNNEL_URL → $TUNNEL_TARGET via $HOST)}"
   say "risposta di prova di Claude CLI (fino a qualche minuto se non raggiunge il server) ..."
   reply=$(claude -p --settings "$CLAUDE_SETTINGS" --max-turns 1 "Rispondi solo con la parola: ok" 2>&1 </dev/null)
   rc=$?
+  # gli avvisi di Claude CLI (Code Mode, modello "local") non sono la risposta
+  reply=$(printf '%s\n' "$reply" | grep -v -E '^(Warning: Code Mode|\[claude-code:|⚠ )')
   say "Claude CLI (exit $rc): $(printf '%s' "$reply" | tr '\n' ' ' | cut -c1-200)"
-  [ "$rc" = 0 ] && exit 0
-  exit 1
+  [ "$rc" = 0 ] || exit 1
+  printf '%s' "$reply" | grep -qi 'ok' || { say "la risposta non contiene \"ok\""; exit 1; }
+  say "check superato"
+  exit 0
 fi
 
 # --- Sezioni --------------------------------------------------------------

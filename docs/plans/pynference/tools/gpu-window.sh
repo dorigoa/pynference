@@ -26,6 +26,13 @@
 #   (start e stop girano con ~/.local/bin nel PATH: lì c'è il comando strata)
 #   PYI_STRATA_PATTERN (regex di pgrep -f per i processi di Strata)
 #   PYI_STRATA_TIMEOUT (1800 s per tornare su), PYI_JOB_MAX_MIN (120)
+#   PYI_LLM (auto): quale server del modello fermare e riavviare. auto = il
+#     llama-server sulla porta di ANTHROPIC_BASE_URL se gira, se no Strata se
+#     gira, se no l'ultimo llama-server salvato, se no Strata; oppure llama o
+#     strata. Il llama-server si ferma e si riavvia con tools/llm_server.py,
+#     che ne salva riga di comando, ambiente e directory in
+#     ~/.cache/pynference-llm/ sul PC: torna identico a come l'hai lanciato.
+#     (I nomi strata-* dei comandi qui sopra valgono per entrambi.)
 
 set -u
 
@@ -61,11 +68,25 @@ strata_url() {
   echo "${u:-http://192.168.1.200:8000}"
 }
 
+# llama-server dell'utente (tools/llm_server.py sul PC, passato su stdin)
+LLM=${PYI_LLM:-auto}
+LLM_PY="$(cd "$(dirname "$0")" && pwd)/llm_server.py"
+rpy() { ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST" python3 - "$@" < "$LLM_PY"; }
+llm_port() { local u; u=$(strata_url); u=${u#*://}; u=${u%%/*}; echo "${u##*:}"; }
+llama_pids() { rpy find "$(llm_port)" 2>/dev/null | tr '\n' ' '; }
+llm_kind() {
+  case $LLM in llama|strata) echo "$LLM"; return ;; esac
+  if [ -n "$(llama_pids)" ]; then echo llama
+  elif rsh "pgrep -f -- '$STRATA_PATTERN' >/dev/null"; then echo strata
+  elif rpy has-state >/dev/null 2>&1; then echo llama
+  else echo strata; fi
+}
+
 strata_status() {
   local code
   code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$(strata_url)/health")
   if [ "$code" = 200 ]; then echo up; return; fi
-  if rsh "pgrep -f -- '$STRATA_PATTERN' >/dev/null"; then echo loading; else echo down; fi
+  if [ -n "$(llama_pids)" ] || rsh "pgrep -f -- '$STRATA_PATTERN' >/dev/null"; then echo loading; else echo down; fi
 }
 
 # Processi sulle GPU che non sono il desktop (xpu-smi ps), una riga per processo.
@@ -75,7 +96,14 @@ gpu_users() {
 
 strata_stop() {
   local i out rc
-  if ! rsh "pgrep -f -- '$STRATA_PATTERN' >/dev/null"; then
+  if [ "$(llm_kind)" = llama ]; then
+    if [ -z "$(llama_pids)" ]; then
+      say "llama-server non è attivo"
+    else
+      say "fermo llama-server (porta $(llm_port); lo stato per riavviarlo è in ~/.cache/pynference-llm/ sul PC)"
+      rpy stop "$(llm_port)" || die 3 "llama-server non si ferma"
+    fi
+  elif ! rsh "pgrep -f -- '$STRATA_PATTERN' >/dev/null"; then
     say "Strata non è attivo"
   else
     say "fermo Strata ($STRATA_STOP)"
@@ -107,7 +135,7 @@ strata_stop() {
 check_other_users() {
   local others spids pid name
   # i processi di Strata non sono "altri", anche se xpu-smi non li chiama strata
-  spids=" $(rsh "pgrep -f -- '$STRATA_PATTERN'" 2>/dev/null | tr '\n' ' ') "
+  spids=" $(rsh "pgrep -f -- '$STRATA_PATTERN'" 2>/dev/null | tr '\n' ' ') $(llama_pids) "
   # (niente case dentro $(...): la bash 3.2 del Mac non lo legge)
   others=$(gpu_users | while read -r pid name; do
     [ "${name#strata}" != "$name" ] && continue
@@ -118,9 +146,35 @@ check_other_users() {
 }
 
 strata_start() {
-  local st i
+  local st i kind log
   st=$(strata_status)
-  if [ "$st" = up ]; then say "Strata è già attivo"; return 0; fi
+  kind=$(llm_kind)
+  if [ "$st" = up ]; then
+    if [ "$kind" = llama ]; then
+      rpy save "$(llm_port)" >/dev/null 2>&1 || true
+      say "llama-server è già attivo"
+    else
+      say "Strata è già attivo"
+    fi
+    return 0
+  fi
+  if [ "$kind" = llama ]; then
+    if [ "$st" = down ]; then
+      log=$(rpy start) || die 3 "riavvio di llama-server non riuscito (stato in ~/.cache/pynference-llm/ sul PC)"
+      say "riavvio llama-server come l'avevi lanciato (log: $log)"
+    else
+      say "llama-server si sta caricando"
+    fi
+    for i in $(seq 0 10 "$STRATA_TIMEOUT"); do
+      [ "$(strata_status)" = up ] && { say "llama-server risponde su $(strata_url)"; return 0; }
+      [ $((i % 120)) -eq 0 ] && [ "$i" -gt 0 ] && say "aspetto llama-server ($i s)"
+      if [ "$(strata_status)" = down ] && [ "$i" -ge 30 ]; then
+        die 3 "llama-server si è chiuso durante l'avvio: guarda ${log:-il suo log} sul PC"
+      fi
+      sleep 10
+    done
+    die 3 "llama-server non risponde dopo $STRATA_TIMEOUT s"
+  fi
   if [ "$st" = down ]; then
     say "avvio Strata ($STRATA_START)"
     # Solo setsid va in background, con tutti i file descriptor sul log: con
