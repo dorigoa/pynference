@@ -27,6 +27,12 @@ _DEQUANT_KERNEL = {
 #: the types this module supports (the card's six dense types)
 DENSE_TYPES = tuple(_DEQUANT_KERNEL)
 
+#: qtype -> shader kernel of the M = 1 GEMV (same block layouts)
+_GEMV_KERNEL = {q: f"{q.lower()}_gemv" for q in _DEQUANT_KERNEL}
+
+#: threads per output row of the GEMV; must match `GROUP` in shaders/quant.metal
+_GROUP = 256
+
 
 def supported(qtype: str) -> bool:
     """True if `qtype` has a Metal dequant kernel here."""
@@ -54,3 +60,39 @@ def dequant_native(qtype: str, raw: torch.Tensor, out: torch.Tensor) -> None:
     nblocks = raw.numel() // t.block_bytes
     lib = metal.library("quant")
     getattr(lib, _DEQUANT_KERNEL[qtype])(raw, out, nblocks, threads=nblocks)
+
+
+def gemv_native(qtype: str, raw: torch.Tensor, x: torch.Tensor, y: torch.Tensor) -> None:
+    """raw [N, row_bytes] uint8 GGUF, x [K] float32, y [1, N] float32, on MPS.
+
+    Same signature as `quant.kernels.gemv_native`: `y = W @ x` with W the raw
+    GGUF bytes, dequantized on the fly, fp32 accumulation (3.4). One
+    threadgroup of `_GROUP` threads per row of y, reduction with `simd_sum`.
+    All tensors must be contiguous (S40 "Valori": non-contiguous tensors are
+    read from the raw pointer).
+    """
+    if qtype not in _GEMV_KERNEL:
+        raise NotImplementedError(f"no Metal GEMV for {qtype}")
+    if raw.dtype != torch.uint8 or raw.dim() != 2:
+        raise ValueError(f"raw must be uint8 [N, row_bytes], got {raw.dtype} {tuple(raw.shape)}")
+    if not (raw.is_contiguous() and x.is_contiguous() and y.is_contiguous()):
+        raise ValueError("raw, x and y must be contiguous")
+    if x.dtype != torch.float32 or x.dim() != 1:
+        raise ValueError(f"x must be float32 [K], got {x.dtype} {tuple(x.shape)}")
+    if y.dtype != torch.float32:
+        raise ValueError(f"y must be float32, got {y.dtype}")
+    n, rb = raw.shape
+    k = x.numel()
+    if y.numel() != n:
+        raise ValueError(f"y has {y.numel()} elements, expected N = {n}")
+    t = TYPES[qtype]
+    if k % t.block:
+        raise ValueError(f"{qtype}: k={k} is not a multiple of the block size {t.block}")
+    if rb != k // t.block * t.block_bytes:
+        raise ValueError(f"{qtype}: expected row_bytes {k // t.block * t.block_bytes}, got {rb}")
+    if n == 0:
+        return
+    nblocks = k // t.block
+    lib = metal.library("quant")
+    getattr(lib, _GEMV_KERNEL[qtype])(raw, x, y, nblocks, rb, n,
+                                       threads=n * _GROUP, group_size=_GROUP)
