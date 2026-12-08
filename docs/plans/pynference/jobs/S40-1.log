@@ -1,0 +1,104 @@
+== start 11:53:24
+== GPL-3 copied
+== gemma4-12b: server-start 11:53:24
+llama-server up on 8091
+== gemma4-12b: server-start exit 0
+== gemma4-12b: golden llama_golden.py 11:53:34
+tokens.json: 14 cases
+template.json: 2 prompts
+ref_probs chat-it: '<|channel>thought\n*   Question: "Qual è la capitale d\'Italia?" (What is the capi'
+ref_probs chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+ref_probs code: '    \n    # Function to calculate the Fibonacci sequence\n    def fib(n):\n        '
+ref_probs raw: ' Emperor a a a a a and a a a a a and a and a and a and a and a "The'
+ref_probs.json: done
+== gemma4-12b: golden exit 0
+== gemma4-12b: fetch compare_probs.py 11:53:37
+chat-it: "La capitale d'Italia è Roma."
+chat-en: 'Blue waves kiss the shore,\nDeep secrets in the salt spray,\nTides pull back again'
+code: '    \n    # Function to calculate the Fibonacci sequence\n    def fib(n):\n        '
+raw: ' Emperor a a a a a and a a a a a and a and a and a and a and a "The'
+== gemma4-12b: fetch exit 0
+== gemma4-12b: ppl 11:53:39
+0.10.487.809 I Final estimate: PPL = 366.4418 +/- 42.49362
+== gemma4-12b: ppl exit 0
+== gemma4-12b: server-stop 11:53:50
+== gemma4-12b: server-stop exit 0
+== gemma4-q4: server-start 11:53:52
+llama-server up on 8091
+== gemma4-q4: server-start exit 0
+== gemma4-q4: golden llama_golden.py 11:54:02
+tokens.json: 14 cases
+template.json: 2 prompts
+ref_probs chat-it: '<|channel>thought\n*   Question: "Qual è la capitale d\'Italia?" (What is the capi'
+ref_probs chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+ref_probs code: '    if n <= 0:\n        return 0\n    elif own_fibonacci(n) == '
+ref_probs raw: ' Augustus own own own own own own own own own own own own own own own own own ow'
+ref_probs.json: done
+== gemma4-q4: golden exit 0
+== gemma4-q4: fetch compare_probs.py 11:54:09
+chat-it: "La capitale d'Italia è Roma."
+chat-en: '////////////////////////////////////////////////'
+code: '    """ own own own own<|channel>thought<|channel>thought<|channel>thought<|chan'
+raw: ' 27BC same same same same same<|channel><|channel>�<|channel>�<|channel>�<|chann'
+== gemma4-q4: fetch exit 0
+== gemma4-q4: ppl 11:54:14
+0.14.108.190 I Final estimate: PPL = 572.6273 +/- 57.75568
+== gemma4-q4: ppl exit 0
+== gemma4-q4: server-stop 11:54:28
+== gemma4-q4: server-stop exit 0
+== qwen35-q4: server-start 11:54:31
+llama-server up on 8091
+== qwen35-q4: server-start exit 0
+== qwen35-q4: golden llama_golden.py 11:54:41
+tokens.json: 14 cases
+template.json: 2 prompts
+ref_probs chat-it: 'The user is asking in Italian: "What is the capital of Italy? Answer in one sent'
+ref_probs chat-en: 'We need to respond to user: "Write a haiku about the sea." Need produce final on'
+ref_probs code: '    if n < 0:\n        raise ValueError("n must be a non-negative integer")\n    i'
+ref_probs raw: ' Octavian, the adopted son of Julius Caesar, was granted the title Augustus by t'
+ref_probs.json: done
+== qwen35-q4: golden exit 0
+== qwen35-q4: fetch compare_probs.py 11:54:47
+chat-it: "\nL'utente chiede la capitale d'Italia e vuole una risposta in una frase. La capi"
+chat-en: '\n<|channel>waves\n<channel|>\n<|channel>whisper\n<|channel| whisper'
+code: '    if n < 0:\n        raise ValueError("n must be a non-negative integer")\n    i'
+raw: ' Octavian, the adopted son of Julius Caesar, was granted the title Augustus by t'
+== qwen35-q4: fetch exit 0
+== qwen35-q4: ppl 11:54:53
+0.12.715.441 I Final estimate: PPL = 1.0361 +/- 0.00848
+== qwen35-q4: ppl exit 0
+== qwen35-q4: server-stop 11:55:06
+== qwen35-q4: server-stop exit 0
+== summary rc_all=0
+results/jobs/S40-1:
+total 60
+drwxrwxr-x 2 alvise alvise  4096 Dec  8 11:53 gemma4-12b
+drwxrwxr-x 2 alvise alvise  4096 Dec  8 11:54 gemma4-q4
+-rw-r--r-- 1 alvise alvise 35149 Dec  8 11:53 GPL-3
+-rw-rw-r-- 1 alvise alvise  9933 Dec  8 11:55 llama-server-8091.log
+drwxrwxr-x 2 alvise alvise  4096 Dec  8 11:55 qwen35-q4
+
+results/jobs/S40-1/gemma4-12b:
+total 92
+-rw-rw-r-- 1 alvise alvise  1241 Dec  8 11:53 ref_ppl.log
+-rw-rw-r-- 1 alvise alvise    59 Dec  8 11:53 ref_ppl.txt
+-rw-rw-r-- 1 alvise alvise 74737 Dec  8 11:53 ref_probs.json
+-rw-rw-r-- 1 alvise alvise   621 Dec  8 11:53 template.json
+-rw-rw-r-- 1 alvise alvise  2333 Dec  8 11:53 tokens.json
+
+results/jobs/S40-1/gemma4-q4:
+total 92
+-rw-rw-r-- 1 alvise alvise  1178 Dec  8 11:54 ref_ppl.log
+-rw-rw-r-- 1 alvise alvise    59 Dec  8 11:54 ref_ppl.txt
+-rw-rw-r-- 1 alvise alvise 76621 Dec  8 11:54 ref_probs.json
+-rw-rw-r-- 1 alvise alvise   621 Dec  8 11:54 template.json
+-rw-rw-r-- 1 alvise alvise  2333 Dec  8 11:54 tokens.json
+
+results/jobs/S40-1/qwen35-q4:
+total 108
+-rw-rw-r-- 1 alvise alvise  2180 Dec  8 11:55 ref_ppl.log
+-rw-rw-r-- 1 alvise alvise    56 Dec  8 11:55 ref_ppl.txt
+-rw-rw-r-- 1 alvise alvise 90974 Dec  8 11:54 ref_probs.json
+-rw-rw-r-- 1 alvise alvise  1081 Dec  8 11:54 template.json
+-rw-rw-r-- 1 alvise alvise  2182 Dec  8 11:54 tokens.json
+== end 11:55:08
