@@ -1,0 +1,164 @@
+== start 20:31:53
+ 20:31:53 up  1:10,  3 users,  load average: 1.72, 1.49, 1.21
++----------------------------------------+----------------------------+------------------------+
+|                                      Intel XPU-SMI v2.4                                      |
+|                        UMD Version: 1.15.39122    Level Zero: 1.32.0                         |
++----------------------------------------+----------------------------+------------------------+
+| GPU  Name                              | Bus-Id            Disp.A   |   Volatile Uncorr. ECC |
+| Fan              Temp  Pwr:Usage/Cap   | Memory-Usage               |   GPU-Util  Compute M. |
++----------------------------------------+----------------------------+------------------------+
+|   0  Arc Pro B70                       | 0000:32:00.0      Off      |               Disabled |
+| 0%                N/A  46W / 275W      | 664MiB / 32656MiB          |      0%        Default |
++----------------------------------------+----------------------------+------------------------+
+|   1  Arc Pro B70                       | 0000:36:00.0      Off      |               Disabled |
+| 0%                N/A  45W / 275W      | 42MiB / 32656MiB           |      0%        Default |
++----------------------------------------+----------------------------+------------------------+
+
+== journalctl -k (ultime 10)
+Dec 08 19:27:06 ubuntu kernel: audit: type=1400 audit(1796754426.930:282): apparmor="DENIED" operation="getattr" class="file" info="Failed name lookup - disconnected path" error=-13 profile="unprivileged_userns" name="" pid=9618 comm="systemd-detect-" requested_mask="r" denied_mask="r" fsuid=1001 ouid=0
+Dec 08 19:27:07 ubuntu kernel: audit: type=1400 audit(1796754427.036:283): apparmor="STATUS" operation="profile_replace" info="same as current profile, skipping" profile="unconfined" name="snap.code.code" pid=9651 comm="apparmor_parser"
+Dec 08 19:27:07 ubuntu kernel: audit: type=1400 audit(1796754427.037:284): apparmor="STATUS" operation="profile_replace" info="same as current profile, skipping" profile="unconfined" name="snap.code.url-handler" pid=9652 comm="apparmor_parser"
+Dec 08 19:27:07 ubuntu kernel: audit: type=1400 audit(1796754427.041:285): apparmor="STATUS" operation="profile_replace" info="same as current profile, skipping" profile="unconfined" name="snap-update-ns.code" pid=9654 comm="apparmor_parser"
+Dec 08 19:29:33 ubuntu kernel: workqueue: delayed_fput hogged CPU for >10000us 7 times, consider switching to WQ_UNBOUND
+Dec 08 19:30:41 ubuntu kernel: audit: type=1400 audit(1796754641.399:287): apparmor="AUDIT" operation="userns_create" class="namespace" info="Userns create - transitioning profile" profile="unconfined" pid=10531 comm="(ubuntu-insigh)" requested="userns_create" target="unprivileged_userns" execpath="/usr/lib/systemd/systemd-executor"
+Dec 08 19:30:41 ubuntu kernel: audit: type=1400 audit(1796754641.399:286): apparmor="AUDIT" operation="userns_create" class="namespace" info="Userns create - transitioning profile" profile="unconfined" pid=10532 comm="(ubuntu-insigh)" requested="userns_create" target="unprivileged_userns" execpath="/usr/lib/systemd/systemd-executor"
+Dec 08 19:30:41 ubuntu kernel: audit: type=1400 audit(1796754641.400:288): apparmor="DENIED" operation="capable" class="cap" profile="unprivileged_userns" pid=10532 comm="(ubuntu-insigh)" capability=21  capname="sys_admin"
+Dec 08 19:30:41 ubuntu kernel: audit: type=1400 audit(1796754641.400:289): apparmor="DENIED" operation="capable" class="cap" profile="unprivileged_userns" pid=10531 comm="(ubuntu-insigh)" capability=21  capname="sys_admin"
+Dec 08 19:30:42 ubuntu kernel: workqueue: delayed_fput hogged CPU for >10000us 11 times, consider switching to WQ_UNBOUND
+== canary xccl 2 rank (senza modelli)
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 386, in launch_agent
+    raise ChildFailedError(
+    ...<2 lines>...
+    )
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+============================================================
+/tmp/pynference-s41-canary.py FAILED
+------------------------------------------------------------
+Failures:
+[1]:
+  time      : 2026-12-08_20:31:56
+  host      : ubuntu
+  rank      : 1 (local_rank: 1)
+  exitcode  : -15 (pid: 19754)  (SIGTERM)
+  error_file: <N/A>
+  traceback : Signal 15 (SIGTERM) received by PID 19754
+------------------------------------------------------------
+Root Cause (first observed failure):
+[0]:
+  time      : 2026-12-08_20:31:56
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 19753) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+== canary exit 1
+== test_qwen35_spec con QWEN_SPEC_LOG (log grezzo del worker)
+== pytest spec exit 1
+>       assert "ALL OK" in out and r.returncode == 0, digest(out)
+E       AssertionError: [qwen35spec] ranks up, loading /nvme/gguf/qwen3.8/Qwen3.8-27B-Q8_0.gguf 20:31:59
+E         [qwen35spec] level=short phases=canary verify-after-graph loop-ngram loop-mtp k=3 tokens=8 rounds=2 ctx=1024 spec_max=8 off_runs=256x2 verify_probe=off load=75s 20:33:15
+E         [qwen35spec] device free 17.30 GB of 31.89 GB
+E         PHASE canary FAILED RuntimeError: xccl: onecclCommInitRank failed with code 11 20:33:15
+E         [buf canary] ar/float32 numel   1048576 ptr 0xffffd55a03900000
+E         PHASE verify-after-graph FAILED RuntimeError: xccl: onecclCommInitRank failed with code 11 20:33:15
+E         [buf verify-after-graph] ar/float32 numel   1048576 ptr 0xffffd55a03900000
+E         [loop-ngram]   1 forward T=256 ...
+E         PHASE loop-ngram FAILED RuntimeError: xccl: onecclCommInitRank failed with code 11 20:33:15
+E         [buf loop-ngram] ar/float32 numel   1310720 ptr 0xffffd55a0ec00000
+E         [loop-mtp]   1 forward T=256 ...
+E         [loop-ngram]   2 forward T=256 ...
+E         PHASE loop-mtp FAILED RuntimeError: xccl: onecclCommInitRank failed with code 11 20:33:17
+E         [buf loop-mtp] ar/float32 numel   1310720 ptr 0xffffd55a0ec00000
+E         [qwen35spec] rank 0: phases failed: canary verify-after-graph loop-ngram loop-mtp
+E         [qwen35spec] rank 1: phases failed: canary verify-after-graph loop-ngram loop-mtp
+E         [1]:
+E         [0]:
+E       assert ('ALL OK' in '\n*****************************************\nSetting OMP_NUM_THREADS environment variable for each process to be 1 in...e: https://pytorch.org/docs/stable/elastic/errors.html\n============================================================\n')
+
+tests/gpu/test_qwen35_spec.py:96: AssertionError
+=========================== short test summary info ============================
+FAILED tests/gpu/test_qwen35_spec.py::test_qwen35_spec - AssertionError: [qwe...
+1 failed in 82.02s (0:01:22)
+== spec_worker.log: prime 30 righe
+
+*****************************************
+Setting OMP_NUM_THREADS environment variable for each process to be 1 in default, to avoid your system being overloaded, please further tune the variable for optimal performance in your application as needed. 
+*****************************************
+[qwen35spec] ranks up, loading /nvme/gguf/qwen3.8/Qwen3.8-27B-Q8_0.gguf 20:31:59
+  loaded 10/64 layers (12s)
+  loaded 20/64 layers (21s)
+  loaded 30/64 layers (34s)
+  loaded 40/64 layers (46s)
+  loaded 50/64 layers (58s)
+  loaded 60/64 layers (71s)
+  qwen35: load done in 74.7s
+[qwen35spec] level=short phases=canary verify-after-graph loop-ngram loop-mtp k=3 tokens=8 rounds=2 ctx=1024 spec_max=8 off_runs=256x2 verify_probe=off load=75s 20:33:15
+[qwen35spec] device free 17.30 GB of 31.89 GB
+2026:12:08-20:33:15:19862 |CCL_WARN| did not find MPI-launcher specific variables, switch to ATL/OFI, to force enable ATL/MPI set CCL_ATL_TRANSPORT=mpi
+2026:12:08-20:33:15:19862 |CCL_WARN| could not get local_idx/count from environment variables, trying to get them from ATL
+2026:12:08-20:33:15:19862 |CCL_ERROR| internal_kvs.cpp:314 fill_local_host_ip: can't find interface  to get host IP
+2026:12:08-20:33:15:19862 |CCL_ERROR| internal_kvs.cpp:360 kvs_main_server_address_reserve: failed to get local host IP
+2026:12:08-20:33:15:19862 |CCL_ERROR| internal_kvs.cpp:314 fill_local_host_ip: can't find interface  to get host IP
+2026:12:08-20:33:15:19862 |CCL_ERROR| internal_kvs.cpp:406 init_main_server_address: failed to get local host ip
+2026:12:08-20:33:15:19862 |CCL_ERROR| internal_kvs.cpp:528 kvs_init: init main server address error
+2026:12:08-20:33:15:19863 |CCL_WARN| did not find MPI-launcher specific variables, switch to ATL/OFI, to force enable ATL/MPI set CCL_ATL_TRANSPORT=mpi
+2026:12:08-20:33:15:19863 |CCL_WARN| could not get local_idx/count from environment variables, trying to get them from ATL
+write: fd is closed, size 394
+read: fd is closed, size 8
+write: fd is closed, size 394
+write: fd is closed, size 394
+read: fd is closed, size 8
+write: fd is closed, size 394
+write: fd is closed, size 394
+== spec_worker.log: ultime 30 righe
+        self._config,
+    ...<2 lines>...
+        health_check_server=self._health_check_server,
+    )
+  File "/home/alvise/pynference/.venv/lib/python3.13/site-packages/torch/distributed/launcher/api.py", line 386, in launch_agent
+    raise ChildFailedError(
+    ...<2 lines>...
+    )
+torch.distributed.elastic.multiprocessing.errors.ChildFailedError: 
+============================================================
+/home/alvise/pynference/tests/gpu/_qwen35_spec_worker.py FAILED
+------------------------------------------------------------
+Failures:
+[1]:
+  time      : 2026-12-08_20:33:18
+  host      : ubuntu
+  rank      : 1 (local_rank: 1)
+  exitcode  : 1 (pid: 19863) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+------------------------------------------------------------
+Root Cause (first observed failure):
+[0]:
+  time      : 2026-12-08_20:33:18
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 19862) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+== xpu-smi finale
++----------------------------------------+----------------------------+------------------------+
+|                                      Intel XPU-SMI v2.4                                      |
+|                        UMD Version: 1.15.39122    Level Zero: 1.32.0                         |
++----------------------------------------+----------------------------+------------------------+
+| GPU  Name                              | Bus-Id            Disp.A   |   Volatile Uncorr. ECC |
+| Fan              Temp  Pwr:Usage/Cap   | Memory-Usage               |   GPU-Util  Compute M. |
++----------------------------------------+----------------------------+------------------------+
+|   0  Arc Pro B70                       | 0000:32:00.0      Off      |               Disabled |
+| 0%                N/A  46W / 275W      | 664MiB / 32656MiB          |      0%        Default |
++----------------------------------------+----------------------------+------------------------+
+|   1  Arc Pro B70                       | 0000:36:00.0      Off      |               Disabled |
+| 0%                N/A  43W / 275W      | 42MiB / 32656MiB           |      0%        Default |
++----------------------------------------+----------------------------+------------------------+
+
+== end 20:33:19
