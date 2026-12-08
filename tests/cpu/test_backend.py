@@ -118,9 +118,22 @@ def test_has_graphs_only_on_xpu():
 
 
 # --------------------------------------------------------------------- pin
-def test_pin_identity_on_cpu_and_mps():
+def test_pin_identity_on_cpu_and_mps(monkeypatch):
+    # no accelerator visible: CPU tests hide the GPUs (job S17-6) and MPS has
+    # unified memory, so the host tensor stays as it is
+    monkeypatch.setattr(backend, "_xpu_available", lambda: False)
     t = torch.zeros(4)
     assert backend.pin(t) is t
+
+
+def test_pin_pins_when_xpu_available(monkeypatch):
+    # the host buffers the models pin are CPU tensors: on an XPU machine
+    # `backend.pin` must still page-lock them (old `t.pin_memory()` call sites)
+    monkeypatch.setattr(backend, "_xpu_available", lambda: True)
+    t = torch.zeros(4)
+    p = backend.pin(t)
+    assert p is not t
+    assert p.is_pinned()
 
 
 # ------------------------------------------------------- _triton stand-ins

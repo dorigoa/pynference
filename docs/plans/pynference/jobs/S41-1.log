@@ -1,0 +1,59 @@
+== start 18:11:01
+E         [buf verify-after-graph] ar/float32 numel   1048576 ptr 0xffffd55a03900000
+E         [loop-ngram]   1 forward T=256 ...
+E         PHASE loop-ngram FAILED RuntimeError: xccl: onecclCommInitRank failed with code 11 18:29:51
+E         [buf loop-ngram] ar/float32 numel   1310720 ptr 0xffffd55a0ec00000
+E         [loop-mtp]   1 forward T=256 ...
+E         [loop-ngram]   2 forward T=256 ...
+E         PHASE loop-mtp FAILED RuntimeError: xccl: onecclCommInitRank failed with code 11 18:29:52
+E         [buf loop-mtp] ar/float32 numel   1310720 ptr 0xffffd55a0ec00000
+E         [qwen35spec] rank 0: phases failed: canary verify-after-graph loop-ngram loop-mtp
+E         [qwen35spec] rank 1: phases failed: canary verify-after-graph loop-ngram loop-mtp
+E         [1]:
+E         [0]:
+E       assert ('ALL OK' in '[qwen35spec] ranks up, loading /nvme/gguf/qwen3.8/Qwen3.8-27B-Q8_0.gguf 18:28:45\n  loaded 10/64 layers (11s)\n  load...e: https://pytorch.org/docs/stable/elastic/errors.html\n============================================================\n')
+
+tests/gpu/test_qwen35_spec.py:96: AssertionError
+=============================== warnings summary ===============================
+tests/gpu/test_moe_layer.py::test_decode_swiglu_oai_vs_cpu_reference
+  /home/alvise/pynference/tests/gpu/test_moe_layer.py:87: RuntimeWarning: overflow encountered in exp
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+FAILED tests/gpu/test_gemma_verify_graph.py::test_gemma_verify_graph - Assert...
+FAILED tests/gpu/test_gptoss_attn0.py::test_gptoss_attn0_layer0 - AssertionEr...
+FAILED tests/gpu/test_moe_store.py::test_store_pinned_ring_bounded - assert F...
+FAILED tests/gpu/test_mtp_step_fast.py::test_mtp_step_fused_and_graph - Faile...
+FAILED tests/gpu/test_qwen35_rollback.py::test_qwen35_rollback - AssertionErr...
+FAILED tests/gpu/test_qwen35_spec.py::test_qwen35_spec - AssertionError: [qwe...
+7 failed, 261 passed, 7 skipped, 1 warning in 1168.67s (0:19:28)
+== tests/gpu exit 1
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 211915) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+== ours exit 1 (18:31:46)
+== regress gemma4: ppl 18:31:46
+== ppl exit 1 (18:32:03)
+Traceback (most recent call last):
+  File "<stdin>", line 7, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pynference-regress-qFLg/ours_now.json'
+FAIL
+== regress gemma4 exit 1
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 212149) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+== ours exit 1 (18:33:08)
+== regress qwen35-27b: ppl 18:33:08
+== ppl exit 1 (18:33:36)
+Traceback (most recent call last):
+  File "<stdin>", line 7, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pynference-regress-WMG4/ours_now.json'
+FAIL
+== regress qwen35-27b exit 1
+== end 18:33:36

@@ -84,7 +84,12 @@ def has_graphs(dev) -> bool:
 
 
 def pin(t: torch.Tensor) -> torch.Tensor:
-    """`pin_memory()` on XPU; identity on MPS (unified memory)."""
-    if torch.device(t.device).type == "xpu":
+    """`pin_memory()` on an XPU machine; identity on MPS (unified memory) and
+    when no accelerator is visible (CPU tests hide the GPUs).
+
+    The predicate is the machine's, not the tensor's: the host buffers that get
+    pinned are CPU tensors (`t.device.type == "cpu"`), and the old call sites
+    gated on `torch.xpu.is_available()` / `device_count() > 0` (job S17-6)."""
+    if _xpu_available():
         return t.pin_memory()
     return t
