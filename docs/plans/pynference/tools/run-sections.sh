@@ -1,6 +1,7 @@
 #!/bin/bash
-# Esegue di fila le sezioni dei piani docs/plans/pynference-plan.md (S1–S28) e
-# docs/plans/pynference-spec-plan.md (S29–S39, speculative decoding) con Claude
+# Esegue di fila le sezioni dei piani docs/plans/pynference-plan.md (S1–S28),
+# docs/plans/pynference-spec-plan.md (S29–S39, speculative decoding) e
+# docs/plans/pynference-mac-plan.md (S40–S48, Apple Silicon) con Claude
 # CLI e il modello locale servito da Strata (profilo ~/.claude/strata.json).
 # Ogni sezione, e ogni ripresa, gira in un processo `claude -p` nuovo: il
 # contesto riparte sempre da zero.
@@ -41,7 +42,7 @@
 #   - una finestra GPU non riesce (Strata non si ferma o non riparte, GPU usate
 #     da altri processi);
 #   - finisce una sezione con il tuo controllo ⛔ (S6, S17, S21, S26, S28, S32, S34,
-#     S36, S39; vedi 1.7);
+#     S36, S39, S43, S46, S48; vedi 1.7);
 #   - un controllo iniziale fallisce (branch, working tree, server, altra sessione).
 # Le sezioni già "Completata" vengono saltate.
 #
@@ -58,10 +59,12 @@
 set -u
 
 BRANCH=engine
-# Il piano di una sezione: S1–S28 il primo, da S29 quello dello speculative decoding.
+# Il piano di una sezione: S1–S28 il primo, S29–S39 lo speculative decoding,
+# da S40 Apple Silicon.
 plan_of() {
   if [ "$1" -le 28 ]; then echo docs/plans/pynference-plan.md
-  else echo docs/plans/pynference-spec-plan.md; fi
+  elif [ "$1" -le 39 ]; then echo docs/plans/pynference-spec-plan.md
+  else echo docs/plans/pynference-mac-plan.md; fi
 }
 REPORTS=docs/plans/pynference/reports
 TOOLS=docs/plans/pynference/tools
@@ -83,8 +86,8 @@ TUNNEL_TARGET=""   # host:porta di Strata, visto dal PC
 TUNNEL_URL=""      # indirizzo di Strata per Claude CLI, attraverso il tunnel
 TUNNEL_PID=""
 CLAUDE_SETTINGS=$SETTINGS   # il profilo che riceve Claude CLI
-CHECKPOINTS=" 6 17 21 26 28 32 34 36 39 "
-LAST_SECTION=39
+CHECKPOINTS=" 6 17 21 26 28 32 34 36 39 43 46 48 "
+LAST_SECTION=48
 
 ALLOW=(
   "Read" "Edit" "Write"
@@ -102,7 +105,7 @@ ALLOW=(
   "Bash(git commit *)" "Bash(git rev-parse *)" "Bash(git branch)" "Bash(git branch --show-current)"
   "Bash(git ls-files*)" "Bash(git ls-tree *)" "Bash(git cat-file *)" "Bash(git grep *)"
   "Bash(git mv *)" "Bash(git rm *)"
-  "Bash(python3 *)" "Bash(scripts/cpu.sh *)"
+  "Bash(python3 *)" "Bash(scripts/cpu.sh *)" "Bash(scripts/mac.sh *)"
   "Bash($TOOLS/bg.sh *)" "Bash($TOOLS/fetch_ref.sh*)"
 )
 
@@ -287,6 +290,8 @@ non permessi vengono rifiutati.
 - Le GPU del PC le usa il modello che ti guida: non usarle mai fuori da un job
   GPU. Sul PC lavori solo con scripts/cpu.sh; ssh, scp, rsync,
   scripts/remote.sh, gpu-window.sh e llama_ref.sh fuori dai job sono vietati.
+- Sul Mac, tutto ciò che importa torch o pynference passa da scripts/mac.sh
+  (piano S40–S48): la GPU del Mac puoi usarla, un processo pesante alla volta.
 - Dove la Parte 2 dice di chiedere o avvisare l'utente, o se un comando viene
   rifiutato e il piano non offre un'alternativa, segna "Stato: Bloccata
   (motivo)" nel report, scrivi i dettagli in "Problemi aperti", fai commit e
