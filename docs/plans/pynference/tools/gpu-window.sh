@@ -10,6 +10,8 @@
 #         docs/plans/pynference/jobs/JOB.out/   copia di results/jobs/JOB/ del PC (se < 50 MB)
 #       --no-restart: non riavvia Strata alla fine; --force: riesegue un job già eseguito
 #       Il job gira con CUDA_VISIBLE_DEVICES=-1: usa solo le Intel, mai la NVIDIA.
+#       E con CCL_KVS_IFACE=lo (PYI_CCL_KVS_IFACE): oneCCL si accorda sull'interfaccia
+#       di loopback, non su quella di rete.
 #   gpu-window.sh strata-start     avvia Strata se non risponde e aspetta /health
 #   gpu-window.sh strata-stop      ferma Strata e aspetta che le GPU siano libere
 #   gpu-window.sh strata-status    "up", "loading" oppure "down"
@@ -57,6 +59,7 @@ RPATH='export PATH="$HOME/.local/bin:$PATH"'
 STRATA_PATTERN=${PYI_STRATA_PATTERN:-'components/control/[^ ]*/bin/python[^ ]* -m (strata_control[.]runtim[e]|serve[.]serve[r])|components/engine/[^ ]*/strat[a] --serve|strata[.]py launc[h]|sycl/serve/server_inte[l][.]py|/Strata/engine/strat[a] --serve'}
 STRATA_TIMEOUT=${PYI_STRATA_TIMEOUT:-1800}
 JOB_MAX_MIN=${PYI_JOB_MAX_MIN:-120}
+CCL_IFACE=${PYI_CCL_KVS_IFACE:-lo}
 JOBS=docs/plans/pynference/jobs
 # GPU processes that are not ours and may stay (desktop)
 DESKTOP='gnome-shell|gjs|gnome-remote-desktop|Xwayland|Xorg|mutter|ptyxis'
@@ -229,9 +232,14 @@ run_job() {
   rm -f "$exitf" "$log.full"
   # CUDA_VISIBLE_DEVICES=-1: la scheda NVIDIA del PC (dal 2026-11-21) non si usa
   # per l'inferenza; senza, Triton vede due backend (XPU e CUDA) e si ferma con
-  # "2 active drivers"
+  # "2 active drivers".
+  # CCL_KVS_IFACE: senza, oneCCL usa la prima interfaccia attiva che non è lo; dal
+  # 2026-12-08 è enp42s0 (cavo per il Wake-on-LAN, profilo "Wake" senza IP) e i
+  # job a 2 rank muoiono con "fill_local_host_ip: can't find interface" e
+  # "onecclCommInitRank failed with code 11". I rank sono sulla stessa macchina:
+  # basta lo.
   rsh "cd '$RDIR' && . .venv/bin/activate && rm -rf 'results/jobs/$job' && mkdir -p 'results/jobs/$job' && \
-       CUDA_VISIBLE_DEVICES=-1 PYI_JOB='$job' PYI_JOB_OUT='results/jobs/$job' timeout -k 60 ${tmin}m bash '$script'" > "$log.full" 2>&1
+       CUDA_VISIBLE_DEVICES=-1 CCL_KVS_IFACE='$CCL_IFACE' PYI_JOB='$job' PYI_JOB_OUT='results/jobs/$job' timeout -k 60 ${tmin}m bash '$script'" > "$log.full" 2>&1
   rc=$?
   [ "$rc" = 124 ] && echo "[gpu-window] timeout dopo $tmin minuti" >> "$log.full"
   say "job $job finito: exit $rc in $(( ($(date +%s) - t0) / 60 )) min"
