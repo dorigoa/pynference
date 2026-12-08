@@ -33,7 +33,8 @@
 #     salva riga di comando, ambiente e directory in ~/.cache/pynference-llm/)
 #     e si riavvia con PYI_LLM_START (comando sul PC; default
 #     "cd ~/Llama && ./run-model.sh -model-family qwen4 -quant-model -port 8000
-#     -host 192.168.1.200 -batch 512 -ctx 786432", lo stesso della llm-console;
+#     -host 192.168.1.200 -batch 512 -ctx 786432 -temp 0.6", lo stesso della
+#     llm-console;
 #     "replay" = rilancia la riga di comando salvata).
 #     (I nomi strata-* dei comandi qui sopra valgono per entrambi.)
 
@@ -77,7 +78,7 @@ LLM_PY="$(cd "$(dirname "$0")" && pwd)/llm_server.py"
 rpy() { ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST" python3 - "$@" < "$LLM_PY"; }
 llm_port() { local u; u=$(strata_url); u=${u#*://}; u=${u%%/*}; echo "${u##*:}"; }
 llama_pids() { rpy find "$(llm_port)" 2>/dev/null | xargs; }
-LLM_START=${PYI_LLM_START:-'cd ~/Llama && ./run-model.sh -model-family qwen4 -quant-model -port 8000 -host 192.168.1.200 -batch 512 -ctx 786432'}
+LLM_START=${PYI_LLM_START:-'cd ~/Llama && ./run-model.sh -model-family qwen4 -quant-model -port 8000 -host 192.168.1.200 -batch 512 -ctx 786432 -temp 0.6'}
 llama_start() { # stampa dove guardare il log
   if [ "$LLM_START" = replay ]; then rpy start; return; fi
   rsh "mkdir -p ~/.cache/pynference-llm && cd ~ && (setsid nohup bash -c '$LLM_START' < /dev/null > ~/.cache/pynference-llm/start.log 2>&1 &)" \

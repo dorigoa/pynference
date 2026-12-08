@@ -27,6 +27,11 @@
 # job sul PC, riporta log e risultati, riavvia Strata) e poi riprende la sezione.
 # Al massimo MAX_GPU_WINDOWS finestre per sezione.
 #
+# Loop del modello: se le ultime LOOP_REPEAT chiamate agli strumenti sono
+# identiche (o lo stesso giro di 2-3), lo script chiude quella sessione e
+# riparte con una nuova (conta come tentativo senza progressi, se non ce ne
+# sono stati).
+#
 # Se una sezione si interrompe a metà, la riprende finché fa progressi (nuovi
 # commit o file modificati). Se Claude CLI finisce con un errore (per esempio
 # del server del modello), aspetta ERROR_PAUSE secondi e controlla che Strata
@@ -49,7 +54,7 @@
 #
 # Variabili: PYI_SETTINGS (default ~/.claude/ubuntuhost-local-qwen4.json), PYI_TUNNEL (1),
 # PYI_TUNNEL_PORT (18000), PYI_HOST (ubuntu), MAX_STALLS (3),
-# MAX_ATTEMPTS (40), MAX_NUDGES (5), MAX_GPU_WINDOWS (15), ERROR_PAUSE (60),
+# MAX_ATTEMPTS (40), MAX_NUDGES (5), LOOP_REPEAT (8), MAX_GPU_WINDOWS (15), ERROR_PAUSE (60),
 # PYI_RUNNER_NOTIFY=0 per niente notifiche di macOS; per Strata e il PC vedi
 # tools/gpu-window.sh (PYI_STRATA_START, PYI_HOST, ...).
 # Log completi: scratch/logs/runner/ (un file .jsonl per tentativo).
@@ -76,6 +81,7 @@ export PYI_SETTINGS=$SETTINGS
 MAX_STALLS=${MAX_STALLS:-3}
 MAX_ATTEMPTS=${MAX_ATTEMPTS:-40}
 MAX_NUDGES=${MAX_NUDGES:-5}
+LOOP_REPEAT=${LOOP_REPEAT:-8}
 MAX_GPU_WINDOWS=${MAX_GPU_WINDOWS:-15}
 ERROR_PAUSE=${ERROR_PAUSE:-60}
 NOTIFY=${PYI_RUNNER_NOTIFY:-1}
@@ -198,6 +204,36 @@ elif last.get("is_error"):
     why = last.get("terminal_reason") or last.get("subtype") or "errore"
     text = " ".join(str(last.get("result") or "").split())
     print(("%s: %s" % (why, text))[:300])
+PY
+)
+
+# Guardia contro i loop del modello: se le ultime chiamate agli strumenti sono
+# la stessa (o lo stesso giro di 2-3 chiamate) ripetuta LOOP_REPEAT volte di
+# fila, stampa cosa si ripete ed esce con 0. (S41, 2026-12-08: Qwen4 a
+# temperatura 0 ha ripetuto lo stesso grep 163 volte in un'ora.)
+LOOP_GUARD=$(cat <<'PY'
+import json, sys
+calls = []
+try:
+    for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict) or d.get("type") != "assistant":
+            continue
+        for c in (d.get("message") or {}).get("content") or []:
+            if isinstance(c, dict) and c.get("type") == "tool_use":
+                calls.append(c.get("name", "") + " " + json.dumps(c.get("input"), sort_keys=True))
+except OSError:
+    sys.exit(1)
+n = int(sys.argv[2])
+for p in (1, 2, 3):
+    if len(calls) >= p * n and all(calls[-i] == calls[-i - p] for i in range(1, p * (n - 1) + 1)):
+        what = " | ".join(" ".join(x.split())[:160] for x in calls[-p:])
+        print("%d volte di fila: %s" % (n, what))
+        sys.exit(0)
+sys.exit(1)
 PY
 )
 
@@ -440,21 +476,57 @@ gpu_window() { # $1 = sezione
   say "S$1: job $job eseguito (exit $(cat "$JOBS/$job.exit" 2>/dev/null)); riprendo la sezione"
 }
 
+# In background durante un tentativo: ogni 30 s controlla il log con
+# LOOP_GUARD; se il modello è in loop chiude quel claude -p (solo lui, dal pid
+# scritto in $2) e scrive in $3 cosa si ripeteva.
+loop_watch() { # $1 = log, $2 = file con il pid di claude, $3 = file del loop
+  local pid="" i what
+  for i in $(seq 60); do
+    pid=$(cat "$2" 2>/dev/null)
+    [ -z "$pid" ] || break
+    sleep 1
+  done
+  [ -n "$pid" ] || return 0
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 30
+    if what=$(python3 -I -X utf8 -c "$LOOP_GUARD" "$1" "$LOOP_REPEAT" 2>/dev/null); then
+      printf '%s\n' "$what" > "$3"
+      kill -TERM "$pid" 2>/dev/null
+      for i in $(seq 15); do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
+      kill -KILL "$pid" 2>/dev/null
+      return 0
+    fi
+  done
+}
+
 run_claude() { # $1 = numero della sezione, $2 = prompt, $3 = sessione da continuare (opzionale)
-  local log rc
+  local log rc pidf loopf wpid
   local resume=()
   [ -z "${3:-}" ] || resume=(--resume "$3")
   log="$LOGDIR/S$1-$(date +%Y%m%d-%H%M%S).jsonl"
+  pidf="$log.pid"; loopf="$log.loop"
+  rm -f "$pidf" "$loopf"
   say "S$1: avvio Claude CLI (log completo: $log)"
+  loop_watch "$log" "$pidf" "$loopf" &
+  wpid=$!
   # Se il riassunto si interrompe, cat consuma il resto: claude non deve
-  # ricevere SIGPIPE e morire a metà sezione.
-  printf '%s\n' "$2" | claude -p --settings "$CLAUDE_SETTINGS" ${resume[@]+"${resume[@]}"} \
+  # ricevere SIGPIPE e morire a metà sezione. sh -c scrive il pid di claude
+  # (exec tiene lo stesso pid) per la guardia contro i loop.
+  printf '%s\n' "$2" | sh -c 'echo $$ > "$0"; exec "$@"' "$pidf" claude -p --settings "$CLAUDE_SETTINGS" ${resume[@]+"${resume[@]}"} \
       --permission-mode acceptEdits --permission-prompts none \
       --allowedTools "${ALLOW[@]}" --disallowedTools "${DENY[@]}" \
       --output-format stream-json --verbose \
     | tee "$log" | { python3 -I -X utf8 -u -c "$VIEWER"; cat >/dev/null; }
   rc=${PIPESTATUS[1]}
+  kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
   say "S$1: Claude CLI terminato (exit $rc)"
+  rm -f "$pidf"
+  if [ -s "$loopf" ]; then
+    say "S$1: il modello era in loop ($(cat "$loopf")): ho chiuso la sessione, si riparte con una nuova"
+    notify "S$1: loop del modello, sessione nuova"
+    CLI_ERROR=""; EMPTY_SID=""
+    return 0
+  fi
   CLI_ERROR=$(python3 -I -X utf8 -c "$LAST_ERROR" "$log" "$rc" 2>/dev/null)
   [ -z "$CLI_ERROR" ] || say "S$1: il tentativo è finito con un errore: $CLI_ERROR"
   EMPTY_SID=""
