@@ -29,9 +29,12 @@
 #   PYI_LLM (auto): quale server del modello fermare e riavviare. auto = il
 #     llama-server sulla porta di ANTHROPIC_BASE_URL se gira, se no Strata se
 #     gira, se no l'ultimo llama-server salvato, se no Strata; oppure llama o
-#     strata. Il llama-server si ferma e si riavvia con tools/llm_server.py,
-#     che ne salva riga di comando, ambiente e directory in
-#     ~/.cache/pynference-llm/ sul PC: torna identico a come l'hai lanciato.
+#     strata. Il llama-server si ferma con tools/llm_server.py (che prima ne
+#     salva riga di comando, ambiente e directory in ~/.cache/pynference-llm/)
+#     e si riavvia con PYI_LLM_START (comando sul PC; default
+#     "cd ~/Llama && ./run-model.sh -model-family qwen4 -quant-model -port 8000
+#     -host 192.168.1.200 -batch 512 -ctx 786432", lo stesso della llm-console;
+#     "replay" = rilancia la riga di comando salvata).
 #     (I nomi strata-* dei comandi qui sopra valgono per entrambi.)
 
 set -u
@@ -73,7 +76,13 @@ LLM=${PYI_LLM:-auto}
 LLM_PY="$(cd "$(dirname "$0")" && pwd)/llm_server.py"
 rpy() { ssh -o BatchMode=yes -o ConnectTimeout=15 "$HOST" python3 - "$@" < "$LLM_PY"; }
 llm_port() { local u; u=$(strata_url); u=${u#*://}; u=${u%%/*}; echo "${u##*:}"; }
-llama_pids() { rpy find "$(llm_port)" 2>/dev/null | tr '\n' ' '; }
+llama_pids() { rpy find "$(llm_port)" 2>/dev/null | xargs; }
+LLM_START=${PYI_LLM_START:-'cd ~/Llama && ./run-model.sh -model-family qwen4 -quant-model -port 8000 -host 192.168.1.200 -batch 512 -ctx 786432'}
+llama_start() { # stampa dove guardare il log
+  if [ "$LLM_START" = replay ]; then rpy start; return; fi
+  rsh "mkdir -p ~/.cache/pynference-llm && cd ~ && (setsid nohup bash -c '$LLM_START' < /dev/null > ~/.cache/pynference-llm/start.log 2>&1 &)" \
+    && echo "~/.cache/pynference-llm/start.log e ~/Llama/llama-server-*.log"
+}
 llm_kind() {
   case $LLM in llama|strata) echo "$LLM"; return ;; esac
   if [ -n "$(llama_pids)" ]; then echo llama
@@ -160,8 +169,9 @@ strata_start() {
   fi
   if [ "$kind" = llama ]; then
     if [ "$st" = down ]; then
-      log=$(rpy start) || die 3 "riavvio di llama-server non riuscito (stato in ~/.cache/pynference-llm/ sul PC)"
-      say "riavvio llama-server come l'avevi lanciato (log: $log)"
+      say "riavvio llama-server ($LLM_START)"
+      log=$(llama_start) || die 3 "riavvio di llama-server non riuscito"
+      say "log sul PC: $log"
     else
       say "llama-server si sta caricando"
     fi

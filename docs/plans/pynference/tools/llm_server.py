@@ -11,7 +11,8 @@ lanciato (run-model.sh, run-qwen4.sh, a mano).
   find PORTA    pid del server sulla porta (uno per riga); exit 1 se non c'è
   save PORTA    salva lo stato del server in esecuzione
   stop PORTA    salva lo stato, SIGTERM, aspetta fino a 90 s, poi SIGKILL
-  start         riavvia il server salvato, staccato; stampa il log
+  start         riavvia il server salvato, staccato; stampa il log (solo con
+                PYI_LLM_START=replay; di norma gpu-window.sh usa run-model.sh)
   has-state     exit 0 se c'è uno stato salvato
 """
 
@@ -67,7 +68,8 @@ def main():
     port = sys.argv[2] if len(sys.argv) > 2 else ""
     if cmd == "find":
         pids = procs(port)
-        print("\n".join(map(str, pids)))
+        if pids:
+            print("\n".join(map(str, pids)))
         return 0 if pids else 1
     if cmd == "save":
         pids = procs(port)
