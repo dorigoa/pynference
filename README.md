@@ -13,6 +13,97 @@ scripts/remote.sh scripts/setup_env.sh    # one-time: create .venv with PyTorch 
 scripts/remote.sh python bench/env_check.py
 ```
 
+`scripts/remote.sh` copies the repo to the PC and runs the command there. Every
+command in this README can also run directly in a checkout on a machine that has
+the GPUs: see the next section.
+
+## Running locally (without `remote.sh`)
+
+### Not on the Mac
+
+The engine runs only on Intel GPUs through PyTorch XPU. There is no CPU or
+Apple GPU (MPS) path:
+
+- the device is always `xpu` (`pynference/parallel.py`);
+- the collectives use `xccl`;
+- the kernels are Triton for XPU.
+
+PyTorch XPU has no macOS build. So on the Mac you edit the code and start runs
+with `scripts/remote.sh`; no environment variable changes this.
+
+### On a Linux machine with Intel Arc GPUs
+
+This is what the Ubuntu PC has. To run from a checkout on such a machine:
+
+**Requirements (once)**
+
+- Linux x86_64 with the `xe` kernel driver; the PC uses kernel 7.3 with 2× Arc Pro B70.
+- Your user in the `render` and `video` groups (`groups` lists them).
+- The GPU user-space runtime from the distribution packages. The PC uses
+  Ubuntu with these packages:
+  - `libze1` 1.32 (the Level Zero loader);
+  - `libze-intel-gpu1` and `intel-opencl-icd` 26.27;
+  - `libigc2` 2.40.
+- Python 3.13. `scripts/setup_env.sh` uses `~/miniforge3/bin/python3.13`;
+  to use another interpreter, set `PYI_PYTHON=/path/to/python3.13`.
+- The oneAPI toolkit is **not** needed: the PyTorch XPU wheel brings its own
+  runtime, and nothing here sources `setvars.sh`.
+
+**Environment (once per checkout)**
+
+From the repository root:
+
+```bash
+scripts/setup_env.sh
+```
+
+It does three things:
+
+- creates `.venv` with PyTorch XPU and `requirements.txt`;
+- if `/usr/include/level_zero` is missing, unpacks the Level Zero headers
+  (`libze-dev`) into the venv. This step uses `apt-get download`, so on a
+  non-Debian system install the distribution's Level Zero dev package instead;
+- adds three variables to `.venv/bin/activate`, needed by Triton XPU and oneCCL:
+  `LIBRARY_PATH`, `LD_LIBRARY_PATH` and `CPATH`.
+
+You never set those three variables by hand: activating the venv sets them.
+
+**Every new shell**
+
+```bash
+cd /path/to/pynference
+. .venv/bin/activate
+python bench/env_check.py          # should list the XPU devices
+```
+
+**Running**
+
+Use the same commands as the rest of this README, without the
+`scripts/remote.sh '...'` wrapper. Point `-m` at your own model file: the
+`/nvme/gguf/...` paths are the PC's. For example:
+
+```bash
+torchrun --nproc_per_node=2 -m pynference.cli chat -m /path/to/model.gguf
+```
+
+**Variables that matter**
+
+| Variable | When | Effect |
+| --- | --- | --- |
+| `CUDA_VISIBLE_DEVICES=-1` | the machine also has an NVIDIA card | keeps it out; the PC's jobs always set it |
+| `ZE_AFFINITY_MASK=0,1` | to choose which Intel GPUs to use | Level Zero shows only these; `--nproc_per_node` must equal their number |
+| `PYI_NONDETERMINISTIC=1` | A/B tests only | turns off the deterministic oneDNN GEMMs that the regression checks rely on |
+
+`RANK`, `WORLD_SIZE` and `LOCAL_RANK` are set by `torchrun`; don't set them
+yourself.
+
+Without `torchrun`, the engine runs as a single process on `xpu:0` and the
+collectives do nothing. That works only for a model that fits in one GPU's
+memory. The models in [docs/models.md](docs/models.md) are measured on two GPUs.
+
+Before you start, make sure no other process (for example an LLM server) holds
+the GPU memory.
+
 ## Running a model
 
 One process per GPU, started by torchrun:
