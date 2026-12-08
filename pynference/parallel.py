@@ -1,7 +1,8 @@
 """Tensor-parallel context: one process per GPU (torchrun), xccl collectives.
 
 Without torchrun (no RANK in the environment) it runs as a single process on
-xpu:0 and the collectives are no-ops.
+the backend device (xpu:0 on the PC, mps on the Mac) and the collectives are
+no-ops. On MPS tensor parallel is not supported: one process per Mac.
 """
 from __future__ import annotations
 
@@ -10,6 +11,8 @@ from datetime import timedelta
 
 import torch
 import torch.distributed as dist
+
+from . import backend
 
 
 def _ctrl_group(rank: int, world: int):
@@ -48,10 +51,15 @@ class TP:
         self.world = int(os.environ.get("WORLD_SIZE", "1"))
         self.rank = int(os.environ.get("RANK", "0"))
         local = int(os.environ.get("LOCAL_RANK", self.rank))
-        self.device = torch.device("xpu", local)
-        torch.xpu.set_device(self.device)
-        if self.world > 1:
-            dist.init_process_group("xccl", device_id=self.device)
+        self.device = backend.device(local)
+        if self.device.type == "xpu":
+            torch.xpu.set_device(self.device)
+            if self.world > 1:
+                dist.init_process_group("xccl", device_id=self.device)
+        elif self.world > 1:
+            raise RuntimeError(
+                "tensor parallel on MPS: one process per Mac "
+                f"(WORLD_SIZE={self.world} > 1 is not supported)")
 
     @property
     def is_main(self) -> bool:

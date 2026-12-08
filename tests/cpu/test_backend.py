@@ -171,3 +171,47 @@ def test_real_triton_when_installed():
     import triton.language as tl
     assert shim_triton is triton
     assert shim_tl is tl
+
+
+# ------------------------------------------------------- TP from the backend
+# C16: `TP` takes its device from `backend.device`; `torch.xpu.set_device`
+# and xccl are XPU-only; on MPS with WORLD_SIZE > 1 the error is clear.
+from pynference.parallel import TP
+
+
+@pytest.fixture
+def clean_env(monkeypatch):
+    for var in ("WORLD_SIZE", "RANK", "LOCAL_RANK", "PYI_DEVICE"):
+        monkeypatch.delenv(var, raising=False)
+
+
+def test_tp_single_process_on_mps(monkeypatch, clean_env):
+    monkeypatch.setattr(backend, "_xpu_available", lambda: False)
+    monkeypatch.setattr(backend, "_mps_available", lambda: True)
+    calls = []
+    monkeypatch.setattr(torch.xpu, "set_device",
+                        lambda dev: calls.append(dev), raising=False)
+    tp = TP()
+    assert tp.device == torch.device("mps")
+    assert tp.world == 1 and tp.rank == 0 and tp.is_main
+    assert calls == [], "set_device is XPU-only"
+
+
+def test_tp_world_gt_1_on_mps_raises(monkeypatch, clean_env):
+    monkeypatch.setenv("WORLD_SIZE", "2")
+    monkeypatch.setattr(backend, "_xpu_available", lambda: False)
+    monkeypatch.setattr(backend, "_mps_available", lambda: True)
+    with pytest.raises(RuntimeError, match="one process per Mac"):
+        TP()
+
+
+def test_tp_on_xpu_sets_device(monkeypatch, clean_env):
+    monkeypatch.setattr(backend, "_xpu_available", lambda: True)
+    monkeypatch.setattr(backend, "_mps_available", lambda: True)
+    monkeypatch.setenv("LOCAL_RANK", "1")
+    calls = []
+    monkeypatch.setattr(torch.xpu, "set_device",
+                        lambda dev: calls.append(dev), raising=False)
+    tp = TP()
+    assert tp.device == torch.device("xpu", 1)
+    assert calls == [torch.device("xpu", 1)]
