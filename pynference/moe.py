@@ -27,6 +27,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from . import backend
 from .quant import gemv_indexed, row_bytes
 
 PINNED_LIMIT_BYTES = 80 * (1 << 30)  # C5: at most 80 GB of pinned RAM total
@@ -65,7 +66,7 @@ def _set_expandable_segments(on: bool) -> bool:
     try:
         torch._C._accelerator_setAllocatorSettings(
             "expandable_segments:True" if on else "expandable_segments:False")
-        torch.xpu.empty_cache()
+        backend.empty_cache(backend.device())
     except (AttributeError, RuntimeError):
         return False
     return True
@@ -204,7 +205,7 @@ def _pin(t: torch.Tensor) -> torch.Tensor:
     device, so with GPUs hidden (tests on CPU) the buffer stays pageable;
     the pinned path runs in GPU jobs."""
     if torch.xpu.device_count() > 0:
-        return t.pin_memory()
+        return backend.pin(t)
     return t
 
 
@@ -719,7 +720,7 @@ class MoE:
         f32 = torch.float32
 
         def host(t):  # pinned on GPU so one async H2D feeds the device twins
-            return t.pin_memory() if torch.device(dev).type == "xpu" else t
+            return backend.pin(t)
 
         self._d = {
             "xrep": torch.zeros(Lm, self.k, dtype=f32, device=dev),

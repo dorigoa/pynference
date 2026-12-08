@@ -50,8 +50,9 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 import torch.nn.functional as F
-import triton
+from .._triton import triton
 
+from .. import backend
 from .. import kernels as K
 from ..gguf import GGUFFile
 from ..parallel import TP
@@ -380,7 +381,7 @@ class Gemma4MTP:
         # a graph needs an XPU too. The CPU tests reach here, for the buffers and the guard.
         self._fhost = torch.zeros(4, dtype=torch.long)
         if torch.xpu.is_available():
-            self._fhost = self._fhost.pin_memory()
+            self._fhost = backend.pin(self._fhost)
         self._fdev = torch.zeros(4, dtype=torch.long, device=dev)     # tok, pos, n, dup slot
         self._f32 = torch.zeros(2, dtype=torch.int32, device=dev)     # n, keys in the ring
         self._fkey = torch.zeros(W, dtype=torch.int32, device=dev)    # key_pos of the ring
@@ -529,7 +530,7 @@ class Gemma4MTP:
                 for _ in range(2):
                     self._step_body()
             torch.xpu.current_stream(dev).wait_stream(s)
-            torch.xpu.synchronize(dev)
+            backend.synchronize(dev)
             g = torch.xpu.XPUGraph()
             with torch.xpu.graph(g):
                 out, hn = self._step_body()

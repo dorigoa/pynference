@@ -36,8 +36,7 @@ from __future__ import annotations
 
 import numpy as np
 import torch
-import triton
-import triton.language as tl
+from ._triton import triton, tl
 
 
 def _np2(n: int) -> int:

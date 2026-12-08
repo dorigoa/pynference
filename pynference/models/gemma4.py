@@ -24,8 +24,9 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 import torch.nn.functional as F
-import triton
+from .._triton import triton
 
+from .. import backend
 from .. import kernels as K
 from ..gguf import GGUFFile
 from ..parallel import TP
@@ -170,7 +171,7 @@ class Gemma4:
             self.layers.append(self._load_layer(il))
             if tp.is_main and (il + 1) % 10 == 0:
                 print(f"  loaded {il + 1}/{c.n_layer} layers ({time.time() - t0:.0f}s)", flush=True)
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         self.load_seconds = time.time() - t0
         self.fast_decode = True        # fused Triton kernels for single tokens
         self.use_graph = False         # capture the decode step as an XPUGraph
@@ -370,7 +371,7 @@ class Gemma4:
     def _init_decode(self):
         c, dev = self.cfg, self.tp.device
         # tok, pos, sliding-window slot, keys visible in sliding / full layers
-        self._host = torch.zeros(5, dtype=torch.long).pin_memory()
+        self._host = backend.pin(torch.zeros(5, dtype=torch.long))
         self._dbuf = torch.zeros(5, dtype=torch.long, device=dev)
         self._split_swa = 128
         self._nsp_swa = triton.cdiv(c.window, self._split_swa)
@@ -386,7 +387,7 @@ class Gemma4:
         tensors so a step stays capturable, and each distinct cache layout (ring / full)
         has one `key_pos` table and one `n_len` shared by the layers that use it."""
         c, dev, T = self.cfg, self.tp.device, self.spec_max
-        self._vhost = torch.zeros(1 + T, dtype=torch.long).pin_memory()
+        self._vhost = backend.pin(torch.zeros(1 + T, dtype=torch.long))
         self._vbuf = torch.zeros(1 + T, dtype=torch.long, device=dev)      # pos0, tokens
         self._varange = torch.arange(T, device=dev)
         # distinct (n_slots, window) layouts, in layer order
@@ -397,7 +398,7 @@ class Gemma4:
                 self._vlays.append(key)
             self._vlay.append(self._vlays.index(key))
         ncfg = len(self._vlays)
-        self._v32host = torch.zeros(1 + ncfg, dtype=torch.int32).pin_memory()
+        self._v32host = backend.pin(torch.zeros(1 + ncfg, dtype=torch.int32))
         self._v32 = torch.zeros(1 + ncfg, dtype=torch.int32, device=dev)   # pos0, n_len per layout
         self._vkey = [torch.zeros(n, dtype=torch.int32, device=dev) for n, _ in self._vlays]
         # the slot index of every layout, static: `_fill_vtables` recomputes the tables from
@@ -707,7 +708,7 @@ class Gemma4:
             for _ in range(2):
                 self._verify_body()
         torch.xpu.current_stream(dev).wait_stream(s)
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         g = torch.xpu.XPUGraph()
         with torch.xpu.graph(g):
             out = self._verify_body()
@@ -729,7 +730,7 @@ class Gemma4:
             for _ in range(2):
                 self._decode_body()
         torch.xpu.current_stream(dev).wait_stream(s)
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         g = torch.xpu.XPUGraph()
         with torch.xpu.graph(g):
             self._graph_out = self._decode_body()

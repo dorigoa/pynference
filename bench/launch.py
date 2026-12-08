@@ -1,19 +1,25 @@
 """Per-kernel launch overhead from Python on XPU: eager ops vs graph capture/replay."""
+import os
+import sys
 import time
 
 import torch
 import torch.nn.functional as F
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from pynference import backend
 
 DEV = torch.device("xpu", 0)
 
 
 def per_call(fn, n):
     fn()
-    torch.xpu.synchronize(DEV)
+    backend.synchronize(DEV)
     t = time.perf_counter()
     for _ in range(n):
         fn()
-    torch.xpu.synchronize(DEV)
+    backend.synchronize(DEV)
     return (time.perf_counter() - t) / n * 1e6
 
 
@@ -26,7 +32,7 @@ def main():
 
     def op_sync():
         x.add_(1.0)
-        torch.xpu.synchronize(DEV)
+        backend.synchronize(DEV)
     print(f"add + synchronize round trip:           {per_call(op_sync, 1000):7.2f} us")
 
     graph_cls = getattr(torch.xpu, "XPUGraph", None)

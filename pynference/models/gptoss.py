@@ -28,6 +28,7 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
+from .. import backend
 from ..gguf import GGUFFile
 from ..parallel import TP
 # QLinear (Triton) is imported inside the loading helpers: importing Triton at
@@ -333,7 +334,7 @@ class GPTOss:
             self._weights_bytes, self._scratch_bytes = self._dense_bytes, 0
         else:
             self.store, self.moe = self._load_moe()
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         self.load_seconds = time.time() - t0
         if tp.is_main:
             print(f"  gpt-oss: load done in {self.load_seconds:.1f}s", flush=True)
@@ -493,7 +494,7 @@ class GPTOss:
         if torch.xpu.device_count() == 0:      # CPU tests hide the GPUs
             return plan
         gc.collect()
-        torch.xpu.empty_cache()   # hand dense-load cache blocks back first
+        backend.empty_cache(self.tp.device)   # hand dense-load cache blocks back first
         try:
             total = torch.xpu.mem_get_info(self.tp.device)[1]
         except (AttributeError, RuntimeError):
@@ -513,7 +514,7 @@ class GPTOss:
             except torch.OutOfMemoryError:
                 gc.collect()
                 if torch.device(tp.device).type == "xpu":
-                    torch.xpu.empty_cache()
+                    backend.empty_cache(tp.device)
                 nb = int(b * 0.9)
                 if nb < floor:
                     raise
@@ -652,7 +653,7 @@ class GPTOss:
             return
         c, dev = self.cfg, self.tp.device
         host = torch.zeros(2, dtype=torch.long)
-        self._host = host.pin_memory() if torch.device(dev).type == "xpu" else host
+        self._host = backend.pin(host)
         self._dbuf = torch.zeros(2, dtype=torch.long, device=dev)
         self._ids, self._pos = self._dbuf[0:1], self._dbuf[1:2]
         self._x = torch.zeros(1, c.n_embd, dtype=torch.float32, device=dev)
@@ -783,7 +784,7 @@ class GPTOss:
             for _ in range(2):
                 self._decode_eager()
             torch.xpu.current_stream().wait_stream(s)
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         self._g0 = torch.xpu.XPUGraph()
         with torch.xpu.graph(self._g0):
             self._embed_body()
@@ -798,7 +799,7 @@ class GPTOss:
         self._gf = torch.xpu.XPUGraph()
         with torch.xpu.graph(self._gf):
             self._graph_out = self._final_body()
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
 
     def embed_tokens(self, ids: torch.Tensor) -> torch.Tensor:
         """Embedding rows, [T] -> [T, n_embd] float32 (no sqrt scaling, openai-moe.cpp)."""
@@ -907,8 +908,8 @@ class GPTOss:
                 pass
         try:
             if torch.device(self.tp.device).type == "xpu":
-                alloc = torch.xpu.memory_allocated(self.tp.device)
-                resv = torch.xpu.memory_reserved(self.tp.device)
+                alloc = backend.memory(self.tp.device)["allocated"]
+                resv = backend.memory(self.tp.device)["reserved"]
             else:
                 alloc = resv = 0
         except (AttributeError, RuntimeError):

@@ -12,6 +12,7 @@ import torch
 from torch.profiler import ProfilerActivity, profile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pynference import backend  # noqa: E402
 from pynference.gguf import GGUFFile  # noqa: E402
 from pynference.models import load_model  # noqa: E402
 from pynference.parallel import TP  # noqa: E402
@@ -41,8 +42,8 @@ def main():
         parts = " ".join(f"{k}={v / 2**30:.2f}G" for k, v in rep.items())
         alloc = res = -1
         if torch.device(tp.device).type == "xpu":
-            alloc = torch.xpu.memory_allocated(dev)
-            res = torch.xpu.memory_reserved(dev)
+            alloc = backend.memory(dev)["allocated"]
+            res = backend.memory(dev)["reserved"]
         print(f"[r{tp.rank}] mem {tag}: {parts} "
               f"torch_alloc={alloc / 2**30:.2f}G torch_res={res / 2**30:.2f}G",
               flush=True)
@@ -58,17 +59,17 @@ def main():
 
     def run(n):
         model.reset()
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         t = time.perf_counter()
         logits = model.forward(ids)
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         pre = (time.perf_counter() - t) / len(ids)
         nxt = int(logits.argmax())
         t = time.perf_counter()
         for _ in range(n):
             logits = model.forward([nxt])
             nxt = int(logits.argmax())
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         return pre, (time.perf_counter() - t) / n
 
     run(4)                       # compile / autotune / capture

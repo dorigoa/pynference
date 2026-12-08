@@ -44,6 +44,7 @@ from pynference.models.gemma4 import rope_neox, rope_table
 from pynference.quant.ref import ref_dequant
 from pynference.quant.types import TYPES
 from pynference.quant.weight import F32QWeight, NativeQWeight, make_qweight
+from .. import backend
 from .gptoss import D8_BUDGET_GB, read_mem_total_bytes
 from .qwen35 import qkv_parity_runs, split_run
 
@@ -999,7 +1000,7 @@ class Qwen4Exp:
         self.reset()
         self._load_moe()
         if dev.type != "cpu":
-            torch.xpu.synchronize(dev)
+            backend.synchronize(dev)
         self.load_seconds = time.time() - t0
         if tp.is_main:
             print(f"  qwen4exp: load done in {self.load_seconds:.1f}s", flush=True)
@@ -1242,7 +1243,7 @@ class Qwen4Exp:
         if torch.xpu.device_count() == 0:
             return plan
         gc.collect()
-        torch.xpu.empty_cache()
+        backend.empty_cache(self.tp.device)
         try:
             total = torch.xpu.mem_get_info(self.tp.device)[1]
         except (AttributeError, RuntimeError):
@@ -1283,7 +1284,7 @@ class Qwen4Exp:
             except torch.OutOfMemoryError:
                 gc.collect()
                 if torch.device(tp.device).type == "xpu":
-                    torch.xpu.empty_cache()
+                    backend.empty_cache(tp.device)
                 nb = int(b * 0.9)
                 if nb < floor:
                     raise
@@ -1469,7 +1470,7 @@ class Qwen4Exp:
             "segmented decode needs the expert store (GPU)"
         dev = self.tp.device
         host = torch.zeros(2, dtype=torch.long)
-        self._host = host.pin_memory()
+        self._host = backend.pin(host)
         self._dbuf = torch.zeros(2, dtype=torch.long, device=dev)
         self._ids, self._pos = self._dbuf[0:1], self._dbuf[1:2]
         self._res = torch.zeros(1, self.hc_dim, dtype=torch.float32, device=dev)
@@ -1589,7 +1590,7 @@ class Qwen4Exp:
             for _ in range(2):
                 self._decode_eager()
             torch.xpu.current_stream().wait_stream(s)
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         self._g0 = torch.xpu.XPUGraph()
         with torch.xpu.graph(self._g0):
             self._embed_body()
@@ -1604,7 +1605,7 @@ class Qwen4Exp:
         self._gf = torch.xpu.XPUGraph()
         with torch.xpu.graph(self._gf):
             self._graph_out = self._final_body()
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         for il, (c, s_) in snap.items():
             self.delta_cache[il][0].copy_(c)
             self.delta_cache[il][1].copy_(s_)

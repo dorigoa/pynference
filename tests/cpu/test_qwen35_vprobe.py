@@ -7,7 +7,7 @@ the operation that never came back, and the line carries the addresses of the
 buffers it reads. This file tests the parts that need no device: the flag that
 turns it on (read once, in `__init__`, so both ranks take the same branch --
 3.4), the wait-then-name order the whole diagnosis rests on, and the geometry
-line's content. The probe itself only calls `torch.xpu.synchronize`, which is
+line's content. The probe itself only calls `backend.synchronize`, which is
 monkeypatched here; on a real device a fault raises inside that wait.
 
 TRITON_INTERPRET is set before the imports (S20 lesson: pytest collects
@@ -58,7 +58,7 @@ def syncs(monkeypatch):
     """Records every device wait, and says so on stdout so a test can read the
     order of wait and print out of one captured stream."""
     seen = []
-    monkeypatch.setattr(torch.xpu, "synchronize",
+    monkeypatch.setattr(Q.backend, "synchronize",
                         lambda dev=None: (seen.append(dev), print("[sync]")))
     return seen
 
@@ -108,7 +108,7 @@ def test_the_last_line_names_the_operation_that_hangs(syncs, capsys, monkeypatch
 
     def dead(dev=None):                                  # the device dies on the next wait
         raise RuntimeError("UR_RESULT_ERROR_DEVICE_LOST")
-    monkeypatch.setattr(torch.xpu, "synchronize", dead)
+    monkeypatch.setattr(Q.backend, "synchronize", dead)
     with pytest.raises(RuntimeError):
         m._vprobe("all_gather (logits)")
     assert capsys.readouterr().out == ""                 # `lm_head.gemm` stays the last word

@@ -7,8 +7,7 @@ tensors, so a decode step can be captured once as an XPUGraph and replayed.
 from __future__ import annotations
 
 import torch
-import triton
-import triton.language as tl
+from ._triton import triton, tl
 
 
 def _np2(n: int) -> int:

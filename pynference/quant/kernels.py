@@ -9,9 +9,8 @@ from __future__ import annotations
 
 import numpy as np
 import torch
-import triton
-import triton.language as tl
 
+from .._triton import triton, tl
 from .iq_grids import IQ3XXS_GRID, IQ2S_GRID, KSIGNS_IQ2XS
 from .types import TYPES, row_bytes
 

@@ -78,6 +78,7 @@ import time
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pynference import backend  # noqa: E402
 from pynference.engine import Session  # noqa: E402
 from pynference.gguf import GGUFFile  # noqa: E402
 from pynference.models import load_model  # noqa: E402
@@ -136,7 +137,7 @@ def _sync(dev):
     """`torch.xpu.synchronize`, or nothing when the caller has no device (the CPU tests
     of this script drive it with the `FakeModel`)."""
     if dev is not None:
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
 
 
 # ---- where a run is, for when it does not finish (job S36-1: four arms hit their
@@ -675,7 +676,7 @@ def _profile_prewarm(model, dev, ids, say) -> bool:
         model.reset()
         model.forward([int(t) for t in ids[:5]])
         if dev is not None:
-            torch.xpu.empty_cache()
+            backend.empty_cache(dev)
         T = int(model.spec_max)
         pos0 = model.n_past
         model.verify([int(ids[i % len(ids)]) for i in range(T)])

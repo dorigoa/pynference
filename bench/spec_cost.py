@@ -41,6 +41,7 @@ from collections import Counter
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pynference import backend  # noqa: E402
 from pynference.gguf import GGUFFile  # noqa: E402
 from pynference.models import load_model  # noqa: E402
 from pynference.parallel import TP  # noqa: E402
@@ -63,11 +64,11 @@ def _timeit(fn, it: int, dev, warm: int = 3) -> float:
     """Seconds per call, after a warm-up (compilation, autotune, capture)."""
     for _ in range(warm):
         fn()
-    torch.xpu.synchronize(dev)
+    backend.synchronize(dev)
     t = time.perf_counter()
     for _ in range(it):
         fn()
-    torch.xpu.synchronize(dev)
+    backend.synchronize(dev)
     return (time.perf_counter() - t) / it
 
 
@@ -120,7 +121,7 @@ def bench_gemm(it: int = 30):
                 print(f"gemm  {n:6d}x{k:5d} M={m}  {str(cfg):24s} {dt * 1e6:8.1f} us"
                       f"  {nb / dt / 1e9:6.1f} GB/s  x{dt / dt1:5.2f}", flush=True)
         del lin, qs, d, x1
-        torch.xpu.empty_cache()
+        backend.empty_cache(dev)
     print("== summary (x = vs the autotuned single-row gemv) ==", flush=True)
     for (n, k, m), (dt, cfg) in sorted(best.items()):
         print(f"BEST {n:6d}x{k:5d} M={m}  {str(cfg):24s} {dt * 1e6:8.1f} us", flush=True)
@@ -132,9 +133,9 @@ def measure(model, tp, ids, steps, ts, tag):
     say = (lambda *a, **k: None) if not tp.is_main else print
     def reset_prefill():
         model.reset()
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         logits = model.forward(ids)
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         return logits
 
     model.fast_decode, model.use_graph = True, False
@@ -187,7 +188,7 @@ def generate(model, tok, dev, max_tokens, out_path, write, tag):
     recs = []
     for p in PROMPTS:
         model.reset()
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         text = chat_prompt(p["messages"]) if "messages" in p else p["text"]
         ids = tok.encode(text)
         if len(ids) + max_tokens + 2 > model.max_ctx:    # would raise "context full"
@@ -248,7 +249,7 @@ def collect_experts(model, prompt_ids, gen_ids):
         # old body and the hook would see nothing (the caller asserts on that).
         model.fast_decode, model.use_graph = True, False
         model.reset()
-        torch.xpu.synchronize(model.tp.device)
+        backend.synchronize(model.tp.device)
         model.forward(list(prompt_ids))
         for t in list(gen_ids):
             model.forward([t])

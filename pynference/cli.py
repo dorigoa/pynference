@@ -45,6 +45,7 @@ import time
 
 import torch
 
+from . import backend
 from . import generate
 from .chat import ReasoningSplitter, render as render_chat
 from .engine import Engine
@@ -205,12 +206,14 @@ def _chat(argv: list[str]) -> int:
     log(f"[pynference] {g.kv.get('general.name')} ({g.arch}), {tp.world} GPU(s)")
     model = load_model(g, tp, max_ctx=args.ctx)
     model.fast_decode = args.decode != "torch"
-    model.use_graph = args.decode == "graph"
+    model.use_graph = args.decode == "graph" and backend.has_graphs(tp.device)
+    if args.decode == "graph" and not model.use_graph:
+        log("[pynference] --decode graph needs XPU; on MPS the decode runs fused (M5)")
     t = time.perf_counter()
     model.forward([tok.bos_id] * 8)       # warm-up: Triton compile/autotune, graph capture
     model.forward([tok.bos_id])
     model.reset()
-    torch.xpu.synchronize(tp.device)
+    backend.synchronize(tp.device)
     log(f"[pynference] loaded in {model.load_seconds:.1f}s + warm-up {time.perf_counter() - t:.1f}s")
 
     # drafter and controller are built on EVERY rank, before the followers branch into

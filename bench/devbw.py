@@ -4,15 +4,19 @@ GEMV shapes are decode-time projections (batch 1). GB/s counts weight bytes
 only (activations are negligible), so it is directly comparable with the
 memory bandwidth of the card.
 """
+import os
 import sys
 import time
 
 import torch
 import torch.nn.functional as F
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from pynference import backend
+
 try:
-    import triton
-    import triton.language as tl
+    from pynference._triton import triton, tl
 except Exception as e:  # noqa: BLE001
     triton = None
     print(f"triton import failed: {e}")
@@ -27,13 +31,13 @@ SHAPES = {"gemma4 ffn up   5376->21504": (21504, 5376),
 
 def timed(fn, iters):
     fn()
-    torch.xpu.synchronize(DEV)
+    backend.synchronize(DEV)
     best = float("inf")
     for _ in range(3):
         t = time.perf_counter()
         for _ in range(iters):
             fn()
-        torch.xpu.synchronize(DEV)
+        backend.synchronize(DEV)
         best = min(best, (time.perf_counter() - t) / iters)
     return best
 
@@ -69,7 +73,7 @@ if triton is not None:
         for cfg in CONFIGS:
             try:
                 triton_gemv(w, x, s, y, cfg)
-                torch.xpu.synchronize(DEV)
+                backend.synchronize(DEV)
                 err = (y.float() - ref).abs().max().item() / (ref.abs().max().item() + 1e-6)
                 if err > 2e-2:
                     print(f"    cfg {cfg}: wrong result (rel err {err:.3g})")

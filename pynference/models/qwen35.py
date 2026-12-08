@@ -39,6 +39,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from .. import backend
 from ..gguf import GGUFFile
 from ..parallel import TP
 # ..quant (QLinear) and ..deltanet (Triton) are imported inside the helpers
@@ -265,7 +266,7 @@ class Qwen35:
         self.reset()
         self._init_decode()
         self._weights_bytes, self._scratch_bytes = self._dense_bytes, 0
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         self.load_seconds = time.time() - t0
         if tp.is_main:
             print(f"  qwen35: load done in {self.load_seconds:.1f}s", flush=True)
@@ -549,7 +550,7 @@ class Qwen35:
         # a plain host tensor copies identically without a graph.
         self._host = torch.zeros(3, dtype=torch.long)
         if torch.xpu.is_available():
-            self._host = self._host.pin_memory()
+            self._host = backend.pin(self._host)
         self._dbuf = torch.zeros(3, dtype=torch.long, device=dev)
         self._graph = None
         self._graph_out = None
@@ -639,7 +640,7 @@ class Qwen35:
             for _ in range(2):
                 self._decode_body()
         torch.xpu.current_stream(dev).wait_stream(s)
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         g = torch.xpu.XPUGraph()
         with torch.xpu.graph(g):
             self._graph_out = self._decode_body()
@@ -671,7 +672,7 @@ class Qwen35:
         self._vhost = torch.zeros(1 + T, dtype=torch.long)
         self._v32host = torch.zeros(1, dtype=torch.int32)
         if pin:
-            self._vhost, self._v32host = self._vhost.pin_memory(), self._v32host.pin_memory()
+            self._vhost, self._v32host = backend.pin(self._vhost), backend.pin(self._v32host)
         self._vbuf = torch.zeros(1 + T, dtype=torch.long, device=dev)     # pos0, the T tokens
         self._varange = torch.arange(T, device=dev)
         # one int32 for `pos0`, also the `n_len` `attn_verify` scans: a verified
@@ -732,7 +733,7 @@ class Qwen35:
         never a measurement: the S36 job keeps its JSON out of the table."""
         if what == "body":
             self._vprobe_n += 1
-        torch.xpu.synchronize(self.tp.device)
+        backend.synchronize(self.tp.device)
         if what == "body":
             bufs = " ".join(f"{k}/{str(dt).split('.')[-1]}=0x{b.data_ptr():012x}"
                             for (k, dt), b in sorted(getattr(self.tp, "_bufs", {}).items(),

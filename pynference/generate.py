@@ -17,6 +17,7 @@ import time
 
 import torch
 
+from . import backend
 from .gguf import GGUFFile
 from .models import load_model
 from .parallel import TP
@@ -55,13 +56,15 @@ def main(argv=None):
     log(f"[pynference] {g.kv.get('general.name')} ({g.arch}), {tp.world} GPU(s)")
     model = load_model(g, tp, max_ctx=args.ctx)
     model.fast_decode = args.decode != "torch"
-    model.use_graph = args.decode == "graph"
+    model.use_graph = args.decode == "graph" and backend.has_graphs(tp.device)
+    if args.decode == "graph" and not model.use_graph:
+        log("[pynference] --decode graph needs XPU; on MPS the decode runs fused (M5)")
     t = time.perf_counter()
     model.forward([tok.bos_id] * 8)       # warm-up: Triton compile/autotune, graph capture
     model.forward([tok.bos_id])
     model.reset()
-    torch.xpu.synchronize(tp.device)
-    mem = torch.xpu.memory_allocated(tp.device) / 2**30
+    backend.synchronize(tp.device)
+    mem = backend.memory(tp.device)["allocated"] / 2**30
     log(f"[pynference] loaded in {model.load_seconds:.1f}s + warm-up {time.perf_counter() - t:.1f}s, "
         f"{mem:.2f} GiB on GPU {tp.rank} (KV cache {model.kv_bytes() / 2**30:.2f} GiB)")
 
@@ -77,10 +80,10 @@ def main(argv=None):
     ids = tok.encode(text)
     log(f"[pynference] prompt {len(ids)} tokens, temp={temp} top_k={top_k} top_p={top_p}")
 
-    torch.xpu.synchronize(tp.device)
+    backend.synchronize(tp.device)
     t0 = time.perf_counter()
     logits = model.forward(ids)
-    torch.xpu.synchronize(tp.device)
+    backend.synchronize(tp.device)
     t_prompt = time.perf_counter() - t0
 
     out = StreamDecoder(tok)

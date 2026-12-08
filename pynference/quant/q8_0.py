@@ -16,8 +16,8 @@ from __future__ import annotations
 import numpy as np
 import torch
 import torch.nn.functional as F
-import triton
-import triton.language as tl
+from .. import backend
+from .._triton import triton, tl
 
 from .weight import _Scratch
 
@@ -245,12 +245,12 @@ def _selftest():
         err = ((y - ref).abs().max() / ref.abs().max()).item()
         for _ in range(3):
             lin(x)
-        torch.xpu.synchronize()
+        backend.synchronize(dev)
         t = time.perf_counter()
         it = 50
         for _ in range(it):
             lin(x)
-        torch.xpu.synchronize()
+        backend.synchronize(dev)
         dt = (time.perf_counter() - t) / it
         x8 = torch.randn(8, k, device=dev)
         err8 = ((lin(x8) - x8 @ wref.T).abs().max() / (x8 @ wref.T).abs().max()).item()

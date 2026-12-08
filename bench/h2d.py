@@ -4,9 +4,15 @@ Each cell moves at least ~1 GiB as back-to-back copies of the given size
 (non_blocking, pinned host memory) and reports GB/s (1e9 B/s). "both" issues
 copies to the two GPUs interleaved and reports the aggregate bandwidth.
 """
+import os
+import sys
 import time
 
 import torch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from pynference import backend
 
 KB, MB, GB = 1 << 10, 1 << 20, 1 << 30
 SIZES = [256 * KB, 1 * MB, 4 * MB, 16 * MB, 64 * MB, 256 * MB]
@@ -20,7 +26,7 @@ DEVS = [torch.device("xpu", i) for i in range(NDEV)]
 
 def sync():
     for d in DEVS:
-        torch.xpu.synchronize(d)
+        backend.synchronize(d)
 
 
 def timed(fn, reps=3):
@@ -47,8 +53,8 @@ def gbps(nbytes, t):
 
 def main():
     print(f"devices: {NDEV} x {torch.xpu.get_device_name(0)}")
-    host = torch.empty(POOL, dtype=torch.uint8).pin_memory()
-    host2 = torch.empty(POOL, dtype=torch.uint8).pin_memory()
+    host = backend.pin(torch.empty(POOL, dtype=torch.uint8))
+    host2 = backend.pin(torch.empty(POOL, dtype=torch.uint8))
     pageable = torch.empty(POOL, dtype=torch.uint8)
     host.fill_(1)
     pageable.fill_(1)
@@ -104,7 +110,7 @@ def main():
         t = time.perf_counter()
         for _ in range(500):
             fn()
-            torch.xpu.synchronize(DEVS[0])
+            backend.synchronize(DEVS[0])
         print(f"\n{name}: {(time.perf_counter() - t) / 500 * 1e6:.1f} us per copy", end="")
     print()
 

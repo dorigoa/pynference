@@ -5,9 +5,14 @@
                                                       via host (pinned) and via direct copy
 """
 import os
+import sys
 import time
 
 import torch
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from pynference import backend
 
 # element counts; 5376 = Gemma-4 hidden size, 2560 = Flash-Next hidden size
 SIZES = [2560, 5376, 16384, 131072, 1 << 20, 8 << 20]
@@ -39,18 +44,18 @@ def run_xccl():
         it = iters_for(n)
         for _ in range(10):
             dist.all_reduce(x)
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         dist.barrier()
         t = time.perf_counter()
         for _ in range(it):
             dist.all_reduce(x)
-        torch.xpu.synchronize(dev)
+        backend.synchronize(dev)
         t_async = (time.perf_counter() - t) / it
         dist.barrier()
         t = time.perf_counter()
         for _ in range(min(it, 100)):
             dist.all_reduce(x)
-            torch.xpu.synchronize(dev)
+            backend.synchronize(dev)
         t_sync = (time.perf_counter() - t) / min(it, 100)
         if rank == 0:
             busbw = 2 * (world - 1) / world * n * 2 / t_async / 1e9
@@ -62,16 +67,16 @@ def run_single():
     d0, d1 = torch.device("xpu", 0), torch.device("xpu", 1)
 
     def sync():
-        torch.xpu.synchronize(d0)
-        torch.xpu.synchronize(d1)
+        backend.synchronize(d0)
+        backend.synchronize(d1)
 
     print("single process, 2 GPUs: all-reduce emulated (a0 = a1 = a0 + a1), host sync each time")
     print(f"{'size':>8} {'via host us':>12} {'direct copy us':>15}")
     for n in SIZES:
         a0 = torch.ones(n, dtype=torch.bfloat16, device=d0)
         a1 = torch.ones(n, dtype=torch.bfloat16, device=d1)
-        h0 = torch.empty(n, dtype=torch.bfloat16).pin_memory()
-        h1 = torch.empty(n, dtype=torch.bfloat16).pin_memory()
+        h0 = backend.pin(torch.empty(n, dtype=torch.bfloat16))
+        h1 = backend.pin(torch.empty(n, dtype=torch.bfloat16))
         it = min(iters_for(n), 200)
 
         def via_host():

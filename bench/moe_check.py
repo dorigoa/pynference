@@ -22,6 +22,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pynference import backend
 from pynference.moe import ExpertGroup, ExpertStore, MoE
 from pynference.parallel import TP
 from pynference.quant import make_qweight
@@ -185,7 +186,7 @@ def main():
             t0 = time.perf_counter()
             for t in range(args.bw_tokens):
                 moe.decode(bw[t])
-            torch.xpu.synchronize()
+            backend.synchronize(tp.device)
             dt = time.perf_counter() - t0
             s = st.stats()
             print(f"RES rank{tp.rank} Q8_0 miss bw {s['bytes'] / dt / 1e9:.2f} GB/s "
