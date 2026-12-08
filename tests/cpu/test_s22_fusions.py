@@ -14,8 +14,13 @@ import os
 
 os.environ.setdefault("TRITON_INTERPRET", "1")
 
+import pytest
 import torch
 import torch.nn.functional as F
+
+# Every test here runs a Triton kernel under the interpreter (S41 step 4):
+# on a machine without Triton the whole file is skipped.
+pytest.importorskip("triton")
 
 from pynference import deltanet, kernels as K
 from pynference.models.gptoss import rms_norm

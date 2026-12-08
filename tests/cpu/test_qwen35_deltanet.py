@@ -149,6 +149,7 @@ def _ref_forward(m, tokens, cache):
 
 
 def test_recurrent_layer_matches_reference():
+    pytest.importorskip("triton")  # Triton kernels, S41 step 4
     m = _make_model()
     tokens = list(range(1, 9))
     ref_cache = [(a.clone(), b.clone()) for a, b in m.cache]
@@ -161,6 +162,7 @@ def test_recurrent_layer_matches_reference():
 
 
 def test_chunked_prefill_then_decode_matches_full_prefill():
+    pytest.importorskip("triton")  # Triton kernels, S41 step 4
     m1 = _make_model()
     m2 = _make_model()
     tokens = list(range(1, 13))
@@ -175,6 +177,7 @@ def test_chunked_prefill_then_decode_matches_full_prefill():
 
 
 def test_single_token_forward_uses_decode_path():
+    pytest.importorskip("triton")  # Triton kernels, S41 step 4
     m1 = _make_model()
     m2 = _make_model()
     ours = m1.forward([5])                 # fast_decode -> decode()
@@ -184,6 +187,7 @@ def test_single_token_forward_uses_decode_path():
 
 
 def test_reset_zeroes_states_and_reproduces_fresh_run():
+    pytest.importorskip("triton")  # Triton kernels, S41 step 4
     m = _make_model()
     tokens = list(range(1, 7))
     before = m.forward(tokens)
@@ -205,6 +209,7 @@ def test_kv_bytes_counts_recurrent_states():
 
 
 def test_context_limit():
+    pytest.importorskip("triton")  # Triton kernels, S41 step 4
     m = _make_model()
     with pytest.raises(ValueError, match="context full"):
         m.forward(list(range(1, MAX_CTX + 2)))

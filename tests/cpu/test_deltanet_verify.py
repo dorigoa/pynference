@@ -23,6 +23,10 @@ import numpy as np
 import pytest
 import torch
 
+# Every test here runs a Triton kernel under the interpreter (S41 step 4):
+# on a machine without Triton the whole file is skipped.
+pytest.importorskip("triton")
+
 from pynference import deltanet
 
 EPS = 1e-6

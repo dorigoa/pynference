@@ -15,7 +15,12 @@ import os
 os.environ["TRITON_INTERPRET"] = "1"
 
 import numpy as np
+import pytest
 import torch
+
+# Every test here runs a Triton kernel under the interpreter (S41 step 4):
+# on a machine without Triton the whole file is skipped.
+pytest.importorskip("triton")
 
 from pynference.quant import kernels
 from pynference.quant.ref import ref_dequant

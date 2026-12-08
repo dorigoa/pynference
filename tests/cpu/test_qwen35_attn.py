@@ -23,6 +23,7 @@ import os
 
 os.environ.setdefault("TRITON_INTERPRET", "1")
 
+import pytest
 import torch
 import torch.nn.functional as F
 
@@ -199,6 +200,7 @@ def test_attn_layer_matches_reference_and_fills_cache():
 
 
 def test_chunked_prefill_then_decode_matches_full_prefill():
+    pytest.importorskip("triton")  # kernels.attn_decode path, S41 step 4
     tokens = list(range(1, 14))
     m1 = _make_model()                          # attn + recurrent + attn
     m2 = _make_model()

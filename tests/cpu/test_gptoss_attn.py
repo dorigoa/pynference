@@ -14,6 +14,7 @@ import types
 os.environ["TRITON_INTERPRET"] = "1"
 
 import numpy as np
+import pytest
 import torch
 
 from pynference import kernels
@@ -84,6 +85,7 @@ def test_attn_prefill_no_sinks_dense_matches_softmax():
 
 
 def test_attn_decode_sinks_matches_prefill():
+    pytest.importorskip("triton")  # kernels.attn_decode, S41 step 4
     torch.manual_seed(1)
     Hq, Hkv, D, S, n = 4, 2, 16, 64, 23
     q = torch.randn(Hq, D)
@@ -100,6 +102,7 @@ def test_attn_decode_sinks_matches_prefill():
 
 def test_attn_decode_ring_matches_prefill_window():
     """decode steps through the ring cache == prefill of the same history (window layer)"""
+    pytest.importorskip("triton")  # kernels.attn_decode, S41 step 4
     torch.manual_seed(2)
     Hq, Hkv, D, W, N = 4, 2, 16, 8, 20
     q = torch.randn(N, Hq, D)
@@ -127,6 +130,7 @@ def test_model_decode_attention_matches_prefill_scale():
     sides at 1.0 and cannot see a lost scale in the model wiring. Here the model's
     own decode method runs (on a stub with just the attributes it reads) against
     attn_prefill with the model's own scale, same cache, same history, same sinks."""
+    pytest.importorskip("triton")  # kernels.attn_decode, S41 step 4
     torch.manual_seed(4)
     Hq, Hkv, D, S, n = 4, 2, 16, 48, 23
     scale = 1.0 / math.sqrt(D)

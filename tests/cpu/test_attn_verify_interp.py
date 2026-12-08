@@ -11,6 +11,10 @@ import os
 
 os.environ["TRITON_INTERPRET"] = "1"
 
+import pytest
+
+pytest.importorskip("triton")
+
 import torch
 import triton
 
