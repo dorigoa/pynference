@@ -13,6 +13,18 @@
 #   docs/plans/pynference/tools/run-sections.sh --status  # stato di tutte le sezioni
 #   docs/plans/pynference/tools/run-sections.sh --check   # PC, Strata, tunnel e una
 #                                                         # risposta di prova di Claude CLI
+#   docs/plans/pynference/tools/run-sections.sh --llm mac S41   # modello servito dal Mac
+#
+# Server del modello (--llm, come primo argomento, o PYI_LLM_HOST):
+#   pc  (default) llama-server o Strata sul PC, via tunnel; le finestre GPU lo
+#       fermano e lo riavviano.
+#   mac llama-server su questo Mac (PYI_MAC_URL, http://192.168.1.101:8000),
+#       senza tunnel. Il runner non lo avvia né lo ferma: deve essere già su.
+#       La compattazione di Claude CLI scende all'85% del contesto del server
+#       (n_ctx da /props; PYI_MAC_COMPACT per fissarla). Le finestre GPU fermano
+#       il modello del PC, se gira, e non lo riavviano.
+#   Attenzione: il modello sul Mac occupa memoria unificata; i test MPS delle
+#   sezioni da S42 in poi ne hanno bisogno.
 #
 # Tunnel: Claude CLI raggiunge Strata attraverso un tunnel ssh su 127.0.0.1
 # (PYI_TUNNEL_PORT, 18000), con una copia del profilo che punta lì
@@ -93,6 +105,11 @@ TUNNEL_TARGET=""   # host:porta di Strata, visto dal PC
 TUNNEL_URL=""      # indirizzo di Strata per Claude CLI, attraverso il tunnel
 TUNNEL_PID=""
 CLAUDE_SETTINGS=$SETTINGS   # il profilo che riceve Claude CLI
+LLM_HOST=${PYI_LLM_HOST:-pc}   # pc | mac (anche --llm)
+MAC_URL=${PYI_MAC_URL:-http://192.168.1.101:8000}
+MAC_URL=${MAC_URL%/}
+MAC_COMPACT=${PYI_MAC_COMPACT:-}
+MAC_SETTINGS=$LOGDIR/settings-mac.json
 CHECKPOINTS=" 6 17 21 26 28 32 34 36 39 43 46 48 "
 LAST_SECTION=48
 
@@ -285,6 +302,26 @@ print(target, new)
 PY
 )
 
+# Copia del profilo per il modello sul Mac (permessi 600): ANTHROPIC_BASE_URL
+# e CLAUDE_CODE_AUTO_COMPACT_WINDOW.
+MAC_PY=$(cat <<'PY'
+import json, os, sys
+src, dst, url, window = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+d = json.load(open(src, encoding="utf-8"))
+env = d.setdefault("env", {})
+env["ANTHROPIC_BASE_URL"] = url
+env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = window
+tmp = dst + ".tmp"
+try:
+    os.unlink(tmp)
+except FileNotFoundError:
+    pass
+with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+    json.dump(d, f, indent=2)
+os.replace(tmp, dst)
+PY
+)
+
 say()    { printf '%s [runner] %s\n' "$(date +%H:%M:%S)" "$*"; }
 notify() {
   [ "$NOTIFY" = 1 ] || return 0
@@ -459,6 +496,17 @@ ensure_tunnel() {
 }
 
 ensure_llm() {
+  if [ "$LLM_HOST" = mac ]; then
+    # non lo avviamo noi: aspettiamo al massimo 5 minuti (per esempio se sta caricando)
+    local i code
+    for i in $(seq 30); do
+      code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$MAC_URL/health")
+      [ "$code" = 200 ] && return 0
+      [ "$i" = 1 ] && say "il server del modello sul Mac non risponde (HTTP $code): aspetto fino a 5 minuti"
+      sleep 10
+    done
+    stop "il server del modello sul Mac ($MAC_URL) non risponde: avvialo (il runner non lo avvia), poi rilancia"
+  fi
   "$TOOLS/gpu-window.sh" strata-start || stop "Strata non risponde e non riparte (vedi ~/.cache/pynference-strata.log sul PC)"
   ensure_tunnel
 }
@@ -470,7 +518,11 @@ gpu_window() { # $1 = sezione
   [ -f "$JOBS/$job.sh" ] || stop "S$1: il report chiede il job $job ma manca $JOBS/$job.sh"
   say "S$1: finestra GPU per il job $job"
   notify "Finestra GPU: $job"
-  "$TOOLS/gpu-window.sh" run "$job"
+  if [ "$LLM_HOST" = mac ]; then
+    "$TOOLS/gpu-window.sh" run "$job" --no-restart   # il modello è sul Mac: il PC resta libero
+  else
+    "$TOOLS/gpu-window.sh" run "$job"
+  fi
   local rc=$?
   [ "$rc" = 0 ] || stop "S$1: finestra GPU per $job non riuscita (exit $rc); Strata potrebbe essere fermo"
   say "S$1: job $job eseguito (exit $(cat "$JOBS/$job.exit" 2>/dev/null)); riprendo la sezione"
@@ -537,6 +589,16 @@ run_claude() { # $1 = numero della sezione, $2 = prompt, $3 = sessione da contin
 
 cd "$(git rev-parse --show-toplevel 2>/dev/null)" || stop "non sono in un repository git"
 
+if [ "${1:-}" = --llm ]; then
+  LLM_HOST=${2:-}
+  shift; [ $# = 0 ] || shift
+fi
+case $LLM_HOST in
+  pc|mac) ;;
+  *) stop "--llm vuole pc o mac (PYI_LLM_HOST: ${LLM_HOST:-vuoto})" ;;
+esac
+[ "$LLM_HOST" = pc ] || TUNNEL=0   # il server è su questo Mac: niente tunnel
+
 if [ "${1:-}" = --status ]; then
   for n in $(seq 1 "$LAST_SECTION"); do
     title=$(sed -n "s/^### S$n — //p" "$(plan_of "$n")" 2>/dev/null | head -n 1)
@@ -581,6 +643,7 @@ mkdir "$LOGDIR/lock" 2>/dev/null \
 cleanup() {
   if [ -n "$TUNNEL_PID" ]; then kill "$TUNNEL_PID" 2>/dev/null; fi
   [ "$TUNNEL" != 1 ] || rm -f "$TUNNEL_SETTINGS" "$TUNNEL_SETTINGS.tmp"
+  [ "$LLM_HOST" != mac ] || rm -f "$MAC_SETTINGS" "$MAC_SETTINGS.tmp"
   rmdir "$LOGDIR/lock" 2>/dev/null
 }
 trap cleanup EXIT
@@ -593,6 +656,20 @@ if [ "$TUNNEL" = 1 ]; then
   TUNNEL_TARGET=${out%% *}
   TUNNEL_URL=${out#* }
   CLAUDE_SETTINGS=$TUNNEL_SETTINGS
+fi
+
+if [ "$LLM_HOST" = mac ]; then
+  ensure_llm
+  if [ -z "$MAC_COMPACT" ]; then
+    nctx=$(curl -s -m 10 "$MAC_URL/props" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["default_generation_settings"]["n_ctx"])' 2>/dev/null)
+    case $nctx in ''|*[!0-9]*) stop "non leggo n_ctx da $MAC_URL/props: imposta PYI_MAC_COMPACT" ;; esac
+    MAC_COMPACT=$((nctx * 85 / 100))
+  fi
+  out=$(python3 -I -X utf8 -c "$MAC_PY" "$SETTINGS" "$MAC_SETTINGS" "$MAC_URL" "$MAC_COMPACT" 2>&1) \
+    || stop "non riesco a preparare il profilo per il Mac: $out"
+  CLAUDE_SETTINGS=$MAC_SETTINGS
+  say "modello sul Mac: $MAC_URL${nctx:+ (contesto $nctx)}, compattazione a $MAC_COMPACT token"
+  MAC_NOTE=" (modello sul Mac: $MAC_URL)"
 fi
 
 if [ "$CHECK" = 1 ]; then
@@ -612,7 +689,7 @@ fi
 
 # --- Sezioni --------------------------------------------------------------
 
-say "Sezioni S${start}–S${end}, branch $BRANCH, profilo $SETTINGS${TUNNEL_URL:+ (Claude CLI via tunnel ssh: $TUNNEL_URL)}"
+say "Sezioni S${start}–S${end}, branch $BRANCH, profilo $SETTINGS${TUNNEL_URL:+ (Claude CLI via tunnel ssh: $TUNNEL_URL)}${MAC_NOTE:-}"
 for n in $(seq "$start" "$end"); do
   st=$(status_of "$n")
   case $st in Completata*) say "S$n è già completata: la salto"; continue ;; esac
