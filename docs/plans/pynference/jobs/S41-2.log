@@ -1,0 +1,113 @@
+== start 19:23:01
+E         ============================================================
+E         
+E       assert 'RES len=' in '[qwen35] ranks up, loading /nvme/gguf/qwen3.8/Qwen3.8-27B-Q8_0.gguf 19:28:15\n  loaded 10/64 layers (11s)\n  loaded 2...e: https://pytorch.org/docs/stable/elastic/errors.html\n============================================================\n'
+
+tests/gpu/test_qwen35_rollback.py:49: AssertionError
+_______________________________ test_qwen35_spec _______________________________
+
+    def test_qwen35_spec():
+        if not os.path.exists(MODEL):
+            pytest.skip(f"{MODEL} not present")
+        cmd = [sys.executable, "-m", "torch.distributed.run", "--standalone",
+               "--nproc_per_node=2", WORKER]
+        env = {**os.environ, "QWEN_GGUF": MODEL}
+        # `QWEN_SPEC_LOG=<file>` puts the worker's raw output on disk instead of in the parent's
+        # memory: a job cut by its own `timeout` would otherwise throw away the one answer it was
+        # run for (the digest below is only ever printed by a completed pytest process).
+        log = os.environ.get("QWEN_SPEC_LOG")
+        if log:
+            with open(log, "wb") as fh:
+                r = subprocess.run(cmd, cwd=ROOT, stdout=fh, stderr=subprocess.STDOUT,
+                                   timeout=5400, env=env)
+            with open(log, "rb") as fh:
+                out = fh.read().decode("utf-8", "replace")
+        else:
+            r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                               timeout=5400, env=env)
+            out = r.stdout + "\n" + r.stderr
+        # the level_zero/CCL backend of this machine dies *or hangs* on a collective now and
+        # then (jobs S31-2/S31-4/S31-6, the Gemma verify battery four times over, and both
+        # benches of S36): a run that died on this measured nothing, so it is not the loop's
+        # verdict -- but note that S36-3 hit it only in the arms that verify a block.
+        backend = ("UR_RESULT_ERROR_OUT_OF_RESOURCES" in out
+                   or "UR_RESULT_ERROR_DEVICE_LOST" in out
+                   or "onecclAllGather] caught std::exception" in out
+                   or "Timeout (" in out)
+        if r.returncode != 0 and backend:
+            # `PYI_VERIFY_SYNC=1` changes what this failure is worth: the signature is still not a
+            # measurement, but a pass that ran under the probe leaves the operation that queued the
+            # fault as its last line, and that is the thing the pass was run for (S36's reading).
+            pytest.fail("the oneCCL/level_zero backend failed or hung on a collective "
+                        "(OUT_OF_RESOURCES / DEVICE_LOST / watchdog Timeout): not the loop's "
+                        "verdict -- rerun (nothing was measured), unless the log below ends in a"
+                        " `[vprobe ...]` line: then the operation it names is where the device"
+                        " stopped\n" + digest(out))
+>       assert "ALL OK" in out and r.returncode == 0, digest(out)
+E       AssertionError: [qwen35spec] ranks up, loading /nvme/gguf/qwen3.8/Qwen3.8-27B-Q8_0.gguf 19:29:20
+E         [qwen35spec] level=short phases=canary verify-after-graph loop-ngram loop-mtp k=3 tokens=8 rounds=2 ctx=1024 spec_max=8 off_runs=256x2 verify_probe=off load=10s 19:29:31
+E         [qwen35spec] device free 3.10 GB of 31.89 GB
+E         PHASE canary FAILED RuntimeError: xccl: onecclCommInitRank failed with code 11 19:29:31
+E         [buf canary] ar/float32 numel   1048576 ptr 0xffffd55a03900000
+E         PHASE verify-after-graph FAILED RuntimeError: xccl: onecclCommInitRank failed with code 11 19:29:31
+E         [buf verify-after-graph] ar/float32 numel   1048576 ptr 0xffffd55a03900000
+E         [loop-ngram]   1 forward T=256 ...
+E         PHASE loop-ngram FAILED RuntimeError: xccl: onecclCommInitRank failed with code 11 19:29:31
+E         [buf loop-ngram] ar/float32 numel   1310720 ptr 0xffffd55a0ec00000
+E         [loop-mtp]   1 forward T=256 ...
+E         [loop-ngram]   2 forward T=256 ...
+E         PHASE loop-mtp FAILED RuntimeError: xccl: onecclCommInitRank failed with code 11 19:29:32
+E         [buf loop-mtp] ar/float32 numel   1310720 ptr 0xffffd55a0ec00000
+E         [qwen35spec] rank 0: phases failed: canary verify-after-graph loop-ngram loop-mtp
+E         [qwen35spec] rank 1: phases failed: canary verify-after-graph loop-ngram loop-mtp
+E         [1]:
+E         [0]:
+E       assert ('ALL OK' in '[qwen35spec] ranks up, loading /nvme/gguf/qwen3.8/Qwen3.8-27B-Q8_0.gguf 19:29:20\n  loaded 10/64 layers (2s)\n  loade...e: https://pytorch.org/docs/stable/elastic/errors.html\n============================================================\n')
+
+tests/gpu/test_qwen35_spec.py:96: AssertionError
+=============================== warnings summary ===============================
+tests/gpu/test_moe_layer.py::test_decode_swiglu_oai_vs_cpu_reference
+  /home/alvise/pynference/tests/gpu/test_moe_layer.py:87: RuntimeWarning: overflow encountered in exp
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/gpu/test_gemma_verify.py::test_gemma_verify_rollback - Assertion...
+FAILED tests/gpu/test_gemma_verify_graph.py::test_gemma_verify_graph - Assert...
+FAILED tests/gpu/test_gptoss_attn0.py::test_gptoss_attn0_layer0 - AssertionEr...
+FAILED tests/gpu/test_mtp_step_fast.py::test_mtp_step_fused_and_graph - Faile...
+FAILED tests/gpu/test_qwen35_rollback.py::test_qwen35_rollback - AssertionErr...
+FAILED tests/gpu/test_qwen35_spec.py::test_qwen35_spec - AssertionError: [qwe...
+6 failed, 262 passed, 7 skipped, 1 warning in 410.02s (0:06:50)
+== tests/gpu exit 1
+== regress gemma4: ours --ref (graph) 19:29:52
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 10435) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+== ours exit 1 (19:30:42)
+== regress gemma4: ppl 19:30:42
+== ppl exit 1 (19:30:58)
+Traceback (most recent call last):
+  File "<stdin>", line 7, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pynference-regress-H4SY/ours_now.json'
+FAIL
+== regress gemma4 exit 1
+== regress qwen35-27b: ours --ref (fused) 19:30:58
+  host      : ubuntu
+  rank      : 0 (local_rank: 0)
+  exitcode  : 1 (pid: 10684) 
+  error_file: <N/A>
+  traceback : To enable traceback see: https://pytorch.org/docs/stable/elastic/errors.html
+============================================================
+== ours exit 1 (19:31:30)
+== regress qwen35-27b: ppl 19:31:30
+== ppl exit 1 (19:31:46)
+Traceback (most recent call last):
+  File "<stdin>", line 7, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pynference-regress-dQnV/ours_now.json'
+FAIL
+== regress qwen35-27b exit 1
+== end 19:31:46

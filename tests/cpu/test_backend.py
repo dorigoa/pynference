@@ -128,12 +128,23 @@ def test_pin_identity_on_cpu_and_mps(monkeypatch):
 
 def test_pin_pins_when_xpu_available(monkeypatch):
     # the host buffers the models pin are CPU tensors: on an XPU machine
-    # `backend.pin` must still page-lock them (old `t.pin_memory()` call sites)
+    # `backend.pin` must still page-lock them (old `t.pin_memory()` call sites).
+    # The real pin_memory() needs a visible XPU device -- with the GPUs hidden
+    # (scripts/cpu.sh) it raises "No XPU devices are available" -- so this
+    # records the call and the tensor it is made on; the real page-lock is
+    # proven on the PC by tests/gpu/test_moe_store.py (job S41-2, green).
     monkeypatch.setattr(backend, "_xpu_available", lambda: True)
+    seen = []
+
+    def fake_pin_memory(self, *args, **kwargs):
+        seen.append(self)
+        return self.clone()
+
+    monkeypatch.setattr(torch.Tensor, "pin_memory", fake_pin_memory)
     t = torch.zeros(4)
     p = backend.pin(t)
-    assert p is not t
-    assert p.is_pinned()
+    assert seen == [t]      # pin_memory was called, on the host tensor itself
+    assert p is not t       # and pin returns what pin_memory returned
 
 
 # ------------------------------------------------------- _triton stand-ins
