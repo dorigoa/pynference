@@ -21,9 +21,12 @@
 #
 # Variabili:
 #   PYI_HOST (ubuntu), PYI_DIR (pynference, relativo alla home del PC)
-#   PYI_SETTINGS (~/.claude/ubuntuhost-local-qwen4.json): da qui l'URL del server (ANTHROPIC_BASE_URL)
+#   PYI_SETTINGS (~/.claude/ubuntuhost-local-qwen4.json): da qui l'URL del server (ANTHROPIC_BASE_URL);
+#     se l'host è 127.0.0.1 o localhost (Strata con --access local) è l'indirizzo
+#     visto dal PC, e /health si controlla dal PC via ssh
 #   PYI_STRATA_START (~/Strata/run-unsloth.sh --model iq4_xs-v31, script sul PC
-#     con i suoi argomenti, eseguito con bash; chiama `strata launch ... --no-tui`)
+#     con i suoi argomenti, eseguito con bash; chiama `strata launch ... --no-tui`;
+#     oppure direttamente un comando "strata launch ...", eseguito così com'è)
 #   PYI_STRATA_STOP ("strata launch --stop", comando sul PC)
 #   (start e stop girano con ~/.local/bin nel PATH: lì c'è il comando strata)
 #   PYI_STRATA_PATTERN (regex di pgrep -f per i processi di Strata)
@@ -53,10 +56,12 @@ RPATH='export PATH="$HOME/.local/bin:$PATH"'
 # ~/.local/share/strata/components): il servizio (`python -m
 # strata_control.runtime`), il server (`python -m serve.server`), il motore
 # (`engine/VERSIONE/strata --serve`) e il comando `strata launch` mentre
-# prepara l'avvio. Versione vecchia: ~/Strata/Strata/sycl/serve/server_intel.py
-# e ~/Strata/engine/strata.
+# prepara l'avvio. I modelli con un motore loro (per esempio Qwen4-35B-A3B,
+# `strata-q4-lite`) hanno il motore in `shapes/FORMA/engine/VERSIONE/strata...`
+# e il server avviato come `serve/server.py --engine ...`. Versione vecchia:
+# ~/Strata/Strata/sycl/serve/server_intel.py e ~/Strata/engine/strata.
 # (le parentesi quadre evitano che pgrep/pkill trovino la shell remota che li esegue)
-STRATA_PATTERN=${PYI_STRATA_PATTERN:-'components/control/[^ ]*/bin/python[^ ]* -m (strata_control[.]runtim[e]|serve[.]serve[r])|components/engine/[^ ]*/strat[a] --serve|strata[.]py launc[h]|sycl/serve/server_inte[l][.]py|/Strata/engine/strat[a] --serve'}
+STRATA_PATTERN=${PYI_STRATA_PATTERN:-'components/control/[^ ]*/bin/python[^ ]* -m (strata_control[.]runtim[e]|serve[.]serve[r])|components/engine/[^ ]*/strat[a] --serve|components/shapes/[^/ ]*/engine/[^ ]*/strat[a][-a-z0-9]* |components/control/[^ ]*/serve/serve[r][.]py --engin[e]|strata[.]py launc[h]|sycl/serve/server_inte[l][.]py|/Strata/engine/strat[a] --serve'}
 STRATA_TIMEOUT=${PYI_STRATA_TIMEOUT:-1800}
 JOB_MAX_MIN=${PYI_JOB_MAX_MIN:-120}
 CCL_IFACE=${PYI_CCL_KVS_IFACE:-lo}
@@ -96,8 +101,14 @@ llm_kind() {
 }
 
 strata_status() {
-  local code
-  code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$(strata_url)/health")
+  local code url
+  url=$(strata_url)
+  case $url in
+    http://127.0.0.1[:/]*|http://localhost[:/]*|http://127.0.0.1|http://localhost)
+      # il server ascolta solo sul PC: lo chiediamo da lì
+      code=$(rsh "curl -s -m 5 -o /dev/null -w '%{http_code}' '$url/health'" 2>/dev/null) ;;
+    *) code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$url/health") ;;
+  esac
   if [ "$code" = 200 ]; then echo up; return; fi
   if [ -n "$(llama_pids)" ] || rsh "pgrep -f -- '$STRATA_PATTERN' >/dev/null"; then echo loading; else echo down; fi
 }
@@ -194,8 +205,11 @@ strata_start() {
     # Solo setsid va in background, con tutti i file descriptor sul log: con
     # "a && b && c &" bash mette in background tutta la lista in una subshell che
     # tiene aperto l'output di ssh finché Strata gira, e ssh non torna più.
-    # bash: lo script può non essere eseguibile; RPATH: lo script chiama strata
-    rsh "mkdir -p ~/.cache && cd ~ && $RPATH && (setsid nohup bash $STRATA_START < /dev/null > ~/.cache/pynference-strata.log 2>&1 &)" \
+    # bash: lo script può non essere eseguibile; RPATH: lo script chiama strata.
+    # Un comando "strata ..." gira così com'è.
+    local cmd="bash $STRATA_START"
+    case $STRATA_START in strata\ *) cmd=$STRATA_START ;; esac
+    rsh "mkdir -p ~/.cache && cd ~ && $RPATH && (setsid nohup $cmd < /dev/null > ~/.cache/pynference-strata.log 2>&1 &)" \
       || die 3 "avvio di Strata non riuscito"
   else
     say "Strata si sta caricando"

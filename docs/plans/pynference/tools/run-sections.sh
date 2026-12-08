@@ -14,6 +14,7 @@
 #   docs/plans/pynference/tools/run-sections.sh --check   # PC, Strata, tunnel e una
 #                                                         # risposta di prova di Claude CLI
 #   docs/plans/pynference/tools/run-sections.sh --llm mac S41   # modello servito dal Mac
+#   docs/plans/pynference/tools/run-sections.sh --llm strata S42  # Strata sul PC
 #
 # Server del modello (--llm, come primo argomento, o PYI_LLM_HOST):
 #   pc  (default) llama-server o Strata sul PC, via tunnel; le finestre GPU lo
@@ -25,6 +26,15 @@
 #       il modello del PC, se gira, e non lo riavviano.
 #   Attenzione: il modello sul Mac occupa memoria unificata; i test MPS delle
 #   sezioni da S42 in poi ne hanno bisogno.
+#   strata  Strata sul PC (PYI_LLM=strata per gpu-window.sh), via tunnel.
+#       Avvio: PYI_STRATA_LAUNCH, default "strata launch --model UD-Q4_K_XL
+#       --family qwen4-35b-a3b --data-dir /nvme/Strata-data --context 256k
+#       --vision off --tune skip --access local --port 8080 --no-tui".
+#       Indirizzo visto dal PC: PYI_STRATA_URL (http://127.0.0.1:8080); con
+#       --access local risponde solo sul PC, e il tunnel lo porta sul Mac.
+#       Il profilo è una copia di PYI_SETTINGS con quell'indirizzo e la
+#       compattazione a PYI_STRATA_COMPACT token (222822, l'85% di 256k).
+#       Se Strata sta già girando (o caricando) il runner la usa così com'è.
 #
 # Tunnel: Claude CLI raggiunge Strata attraverso un tunnel ssh su 127.0.0.1
 # (PYI_TUNNEL_PORT, 18000), con una copia del profilo che punta lì
@@ -105,11 +115,16 @@ TUNNEL_TARGET=""   # host:porta di Strata, visto dal PC
 TUNNEL_URL=""      # indirizzo di Strata per Claude CLI, attraverso il tunnel
 TUNNEL_PID=""
 CLAUDE_SETTINGS=$SETTINGS   # il profilo che riceve Claude CLI
-LLM_HOST=${PYI_LLM_HOST:-pc}   # pc | mac (anche --llm)
+LLM_HOST=${PYI_LLM_HOST:-pc}   # pc | mac | strata (anche --llm)
 MAC_URL=${PYI_MAC_URL:-http://192.168.1.101:8000}
 MAC_URL=${MAC_URL%/}
 MAC_COMPACT=${PYI_MAC_COMPACT:-}
 MAC_SETTINGS=$LOGDIR/settings-mac.json
+STRATA_LAUNCH=${PYI_STRATA_LAUNCH:-strata launch --model UD-Q4_K_XL --family qwen4-35b-a3b --data-dir /nvme/Strata-data --context 256k --vision off --tune skip --access local --port 8080 --no-tui}
+STRATA_URL=${PYI_STRATA_URL:-http://127.0.0.1:8080}
+STRATA_URL=${STRATA_URL%/}
+STRATA_COMPACT=${PYI_STRATA_COMPACT:-222822}
+STRATA_SETTINGS=$LOGDIR/settings-strata.json
 CHECKPOINTS=" 6 17 21 26 28 32 34 36 39 43 46 48 "
 LAST_SECTION=48
 
@@ -302,7 +317,7 @@ print(target, new)
 PY
 )
 
-# Copia del profilo per il modello sul Mac (permessi 600): ANTHROPIC_BASE_URL
+# Copia del profilo per il modello sul Mac o per Strata (permessi 600): ANTHROPIC_BASE_URL
 # e CLAUDE_CODE_AUTO_COMPACT_WINDOW.
 MAC_PY=$(cat <<'PY'
 import json, os, sys
@@ -594,10 +609,14 @@ if [ "${1:-}" = --llm ]; then
   shift; [ $# = 0 ] || shift
 fi
 case $LLM_HOST in
-  pc|mac) ;;
-  *) stop "--llm vuole pc o mac (PYI_LLM_HOST: ${LLM_HOST:-vuoto})" ;;
+  pc|strata) ;;
+  mac) TUNNEL=0 ;;   # il server è su questo Mac: niente tunnel
+  *) stop "--llm vuole pc, mac o strata (PYI_LLM_HOST: ${LLM_HOST:-vuoto})" ;;
 esac
-[ "$LLM_HOST" = pc ] || TUNNEL=0   # il server è su questo Mac: niente tunnel
+if [ "$LLM_HOST" = strata ]; then
+  # gpu-window.sh ferma e riavvia Strata, con questo comando
+  export PYI_LLM=strata PYI_STRATA_START="$STRATA_LAUNCH"
+fi
 
 if [ "${1:-}" = --status ]; then
   for n in $(seq 1 "$LAST_SECTION"); do
@@ -644,10 +663,26 @@ cleanup() {
   if [ -n "$TUNNEL_PID" ]; then kill "$TUNNEL_PID" 2>/dev/null; fi
   [ "$TUNNEL" != 1 ] || rm -f "$TUNNEL_SETTINGS" "$TUNNEL_SETTINGS.tmp"
   [ "$LLM_HOST" != mac ] || rm -f "$MAC_SETTINGS" "$MAC_SETTINGS.tmp"
+  [ "$LLM_HOST" != strata ] || rm -f "$STRATA_SETTINGS" "$STRATA_SETTINGS.tmp"
   rmdir "$LOGDIR/lock" 2>/dev/null
 }
 trap cleanup EXIT
 caffeinate -i -w $$ >/dev/null 2>&1 &   # il Mac non va in stop finché lo script gira
+
+if [ "$LLM_HOST" = strata ]; then
+  # profilo con l'indirizzo di Strata (visto dal PC): da qui leggono il tunnel e gpu-window.sh
+  out=$(python3 -I -X utf8 -c "$MAC_PY" "$SETTINGS" "$STRATA_SETTINGS" "$STRATA_URL" "$STRATA_COMPACT" 2>&1) \
+    || stop "non riesco a preparare il profilo per Strata: $out"
+  SETTINGS=$STRATA_SETTINGS
+  export PYI_SETTINGS=$SETTINGS
+  CLAUDE_SETTINGS=$SETTINGS
+  say "Strata sul PC: $STRATA_URL (dal PC), compattazione a $STRATA_COMPACT token; avvio: $STRATA_LAUNCH"
+  MAC_NOTE=" (Strata sul PC: $STRATA_URL)"
+  case $STRATA_URL in
+    http://127.0.0.1*|http://localhost*)
+      [ "$TUNNEL" = 1 ] || stop "Strata ascolta solo sul PC ($STRATA_URL): serve il tunnel (PYI_TUNNEL=1)" ;;
+  esac
+fi
 
 if [ "$TUNNEL" = 1 ]; then
   : > "$LOGDIR/tunnel.log"
