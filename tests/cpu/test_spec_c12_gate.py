@@ -163,9 +163,9 @@ def test_ulp_stats_survives_a_slot_whose_reference_is_zero():
 
 def test_row_delta_also_only_sees_the_ten_highest():
     v = torch.zeros(64)
-    v[0], v[1] = 30.0, 29.0
+    v[:10] = torch.arange(30.0, 20.0, -1.0)  # the 10 highest: 30..21, no ties
     u = v.clone()
-    u[3] = 12.0                                                      # rank 11 of b: ignored
+    u[20] = 31.0  # top of a, but index 20 is outside v's top 10: ignored
     assert w.row_delta([u], [v]) == 0.0
     u2 = v.clone()
     u2[0] += 0.5
