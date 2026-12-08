@@ -8,9 +8,9 @@
 - Commit di base: `4ac8679` su `engine`
 - Branch di lavoro: **`engine`**. Il remote `origin` esiste, ma l'agente non
   fa push né pull
-- Esecutore: Claude Code CLI sul Mac, `--settings ~/.claude/strata.json`,
-  modello locale servito da Strata sul PC (Qwen4, **524.288 token** di
-  contesto; la compattazione segue il profilo, oggi a 120.000)
+- Esecutore: Claude Code CLI sul Mac, `--settings
+  ~/.claude/ubuntuhost-local-qwen4.json`, modello locale servito da Strata sul
+  PC (Qwen4, **786.432 token** di contesto, compattazione a 524.288)
 - Report: `docs/plans/pynference/reports/SN.md` · Job GPU del PC:
   `docs/plans/pynference/jobs/` · Strumenti: `docs/plans/pynference/tools/`
 
@@ -33,15 +33,23 @@ Tre idee guidano il piano:
    aggiungere dequantizzazione e GEMV quantizzate in Metal per avere un modello
    che parla. I kernel fusi del decode veloce arrivano dopo.
 3. **Modelli che stanno nella memoria del Mac.** Il Mac Studio ha 36 GiB di
-   memoria unificata: i file Q8_0 di oggi (27–30 GiB) non lasciano spazio. Si
-   usano le versioni **Q4_0**, già sul PC, e quindi servono GEMV per tipi densi
-   nuovi (oggi i modelli densi accettano solo Q8_0).
+   memoria unificata (la GPU ne può usare 23,4): i file Q8_0 di oggi (27–30
+   GiB) non entrano. Il **primo modello è Gemma-4-12B** (7,4 GB, stessa
+   architettura `gemma4` del 31B: 48 layer, larghezza 3840): entra anche nel
+   MacBook Air e rende rapidi test e misure. Poi le versioni **Q4_0** del 31B e
+   di Qwen3.8-27B. Servono GEMV per tipi densi nuovi (oggi i modelli densi
+   accettano solo Q8_0).
 
-| Modello sul Mac | File | Dimensione | Tipi dei pesi |
-| --- | --- | --- | --- |
-| Gemma-4-31B-it | `gemma-4-31B-it-qat-UD-Q4_K_XL.gguf` (nonostante il nome, solo Q4_0) | 17,3 GB | Q4_0 411, F32 422 |
-| Drafter di Gemma | `mtp-gemma-4-31B-it-Q4_0.gguf` | 0,3 GB | Q4_0 23, F32 26 |
-| Qwen3.8-27B | `Qwen3.8-27B-Q4_0.gguf` (contiene la MTP `blk.64`) | 16,1 GB | Q4_0 352, Q4_1 8, Q5_K 48, Q6_K 1, Q8_0 1, F32 456 |
+| Ordine | Modello sul Mac | File | Dimensione | Tipi dei pesi |
+| --- | --- | --- | --- | --- |
+| 1 | Gemma-4-12B-it | `/Volumes/Home/gguf/gemma-4-12b-it-UD-Q4_K_XL.gguf` | 7,4 GB | Q4_K 242, Q5_K 31, Q6_K 56, F32 338 |
+| 1 | Drafter del 12B | `/Volumes/Home/gguf/mtp-gemma-4-12b-it-Q8_0.gguf` | 0,47 GB | Q8_0 23, F32 26 |
+| 2 | Gemma-4-31B-it | `/Volumes/Home/Alvise/gguf/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf` (nonostante il nome, solo Q4_0) | 17,3 GB | Q4_0 411, F32 422 |
+| 2 | Drafter del 31B | `/Volumes/Home/Alvise/gguf/mtp-gemma-4-31B-it-Q4_0.gguf` | 0,3 GB | Q4_0 23, F32 26 |
+| 2 | Qwen3.8-27B | `/Volumes/Home/Alvise/gguf/Qwen3.8-27B-Q4_0.gguf` (contiene la MTP `blk.64`) | 16,1 GB | Q4_0 352, Q4_1 8, Q5_K 48, Q6_K 1, Q8_0 1, F32 456 |
+
+Tipi densi da scrivere in Metal: **Q4_K, Q5_K, Q6_K, Q8_0** (ordine 1), poi
+**Q4_0, Q4_1** (ordine 2).
 
 GPT-OSS-120B (59 GiB) e Flash-Next (87 GiB) non entrano in 36 GiB: fuori dal
 piano (decisione M7).
@@ -74,11 +82,11 @@ piano (decisione M7).
 
 | Sezione | Cosa fa | Job GPU (PC) | Tuo controllo |
 | --- | --- | --- | --- |
-| S40 | Fatti sul Mac (MPS, Metal, memoria, banda); golden dei modelli Q4_0 | 1 | |
+| S40 | Fatti sul Mac (MPS, Metal, memoria, banda); golden dei tre modelli | 1 | |
 | S41 | Backend: pynference si importa e carica sul Mac; il PC resta identico | 1 | |
 | S42 | Metal: libreria, dequantizzazione e GEMV dei tipi densi; pesi densi non Q8_0 | 1 | |
-| S43 | Gemma-4-31B Q4_0 sul Mac (percorso torch), C8, chat da CLI | 0 | ⛔ |
-| S44 | Qwen3.8-27B Q4_0 sul Mac: DeltaNet su MPS, C8 | 1 | |
+| S43 | Gemma-4-12B sul Mac (percorso torch), C8, chat da CLI | 0 | ⛔ |
+| S44 | Gemma-4-31B Q4_0 e Qwen3.8-27B Q4_0 sul Mac: DeltaNet su MPS, C8 | 1 | |
 | S45 | Decode veloce: kernel Metal fusi per Gemma e Qwen | 1 | |
 | S46 | Velocità: profilo, prefill, memoria a contesto lungo | 0–1 | ⛔ |
 | S47 | Speculativo sul Mac: `verify`/`rollback` su MPS, n-gram e MTP | 0–1 | |
@@ -99,18 +107,27 @@ quindi la GPU del Mac è libera.
    ```
 
    Deve stampare `mps available: True` e la memoria consigliata.
-3. **Modelli sul Mac**: copia i tre file di «In breve» dal PC in
+3. **Modelli sul Mac.** Il 12B e il suo drafter sono già in
+   `/Volumes/Home/gguf/` (copiati anche sul PC in `/nvme/gguf/gemma-4/`, per i
+   golden). I tre file dell'ordine 2 vanno dal PC in
    `/Volumes/Home/Alvise/gguf/` (~34 GB, rete locale):
 
    ```bash
-   mkdir -p ~/gguf && rsync -av --progress ubuntu:/nvme/gguf/gemma-4/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf ubuntu:/nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q4_0.gguf ubuntu:/nvme/gguf/qwen3.8/Qwen3.8-27B-Q4_0.gguf ~/gguf/
+   mkdir -p ~/gguf && /usr/bin/rsync -a --partial ubuntu:/nvme/gguf/gemma-4/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf ubuntu:/nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q4_0.gguf ubuntu:/nvme/gguf/qwen3.8/Qwen3.8-27B-Q4_0.gguf ~/gguf/
    ```
 
-   S40 confronta lo sha256 delle copie con gli originali del PC.
+   Usa `/usr/bin/rsync`: quello di Homebrew non ha il permesso di macOS per
+   scrivere in `/Volumes/Home` («Operation not permitted»). S40 confronta lo
+   sha256 delle copie con gli originali.
+   **Permesso di macOS**: `/Volumes/Home` è un disco esterno. Il terminale da
+   cui lanci il runner deve poter leggere `/Volumes/Home/gguf` (Impostazioni
+   di Sistema → Privacy e sicurezza → File e cartelle → Volumi rimovibili, o
+   Accesso completo al disco). Prova: `ls /Volumes/Home/gguf` nello stesso
+   terminale.
 4. Sul PC: come per il piano 2 (venv, `/opt/llama.cpp`, le due B70 a x8).
    Strata come sempre.
 5. Sul Mac durante le sezioni: nessun altro programma che occupi molta
-   memoria (un modello da 17 GB più i test ne usano ~22).
+   memoria (il 12B più i test ne usa ~10; un modello da 17 GB ~22).
 6. Facoltativo: llama.cpp per Metal sul Mac (`brew install llama.cpp`). Se c'è,
    S46 lo usa come riferimento di velocità; se non c'è, il riferimento è la
    banda di memoria misurata in S40.
@@ -138,8 +155,8 @@ MPS non passa da una finestra.
 
 ## 1.6 Se una sezione si blocca
 
-- **Manca qualcosa** (torch sul Mac, i modelli in `~/gguf`, il PC): sistemalo
-  e rilancia.
+- **Manca qualcosa** (torch sul Mac, i modelli, il permesso su `/Volumes/Home`,
+  il PC): sistemalo e rilancia.
 - **Il piano è sbagliato**: fallo correggere, commit su `engine`, rilancia.
 - **`!` ripetuti o tool call rotte nell'output del runner**: è Strata. Fermalo
   e riavvialo, poi rilancia.
@@ -149,7 +166,7 @@ MPS non passa da una finestra.
 
 | Dopo | Controlla |
 | --- | --- |
-| S43 | Sul Mac Studio: `scripts/mac.sh 'python -m pynference.cli chat -m ~/gguf/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf'` risponde in modo sensato; il report mostra C8 verde |
+| S43 | Sul Mac Studio: `scripts/mac.sh 'python -m pynference.cli chat -m /Volumes/Home/gguf/gemma-4-12b-it-UD-Q4_K_XL.gguf'` risponde in modo sensato; il report mostra C8 verde |
 | S46 | Tabella velocità di Gemma e Qwen sul Mac (decode, prefill, memoria) contro l'obiettivo C20; sul PC il canaro è verde |
 | S48 | Chat e server sul **MacBook Air M5** (se la memoria basta, vedi 3.1), prova del server con un client OpenAI sul Mac Studio; poi decidi tu merge e push |
 
@@ -160,7 +177,7 @@ MPS non passa da una finestra.
 | M1 | Kernel Mac in **Metal** compilato a runtime con `torch.mps.compile_shader`: nessuna estensione C++ da compilare, nessun MLX, nessun Triton (non ha un backend Metal) |
 | M2 | Sul Mac un solo processo e un solo dispositivo: `TP.world = 1`, niente `torchrun`. Le collettive restano no-op come oggi senza `torchrun` |
 | M3 | Sul PC **nessun numero cambia**: stessi kernel, stessi percorsi; il canaro di Gemma (C10) passa dopo ogni modifica a codice condiviso |
-| M4 | Modelli del Mac: Gemma-4-31B e Qwen3.8-27B in **Q4_0** (tabella «In breve»). I tipi densi nuovi (Q4_0, Q4_1, Q5_K, Q6_K, Q8_0 nativo) esistono **solo su MPS**: sul PC i modelli densi restano Q8_0 |
+| M4 | Modelli del Mac (tabella «In breve»): **prima Gemma-4-12B** (Q4_K/Q5_K/Q6_K), poi Gemma-4-31B e Qwen3.8-27B in Q4_0. I tipi densi nuovi (Q4_K, Q5_K, Q6_K, Q8_0 nativo, Q4_0, Q4_1) esistono **solo su MPS**: sul PC i modelli densi restano Q8_0 |
 | M5 | Niente grafi sul Mac (non esiste un `XPUGraph` per MPS): `--decode graph` su MPS diventa `fused` con un avviso |
 | M6 | Nessun fallback silenzioso sulla CPU: `PYTORCH_ENABLE_MPS_FALLBACK=0` sempre (`scripts/mac.sh` lo imposta) |
 | M7 | GPT-OSS e Flash-Next non sono un obiettivo sul Mac: con 36 GiB non entrano. Se li carichi, il programma deve dire chiaramente che non c'è memoria, non bloccarsi |
@@ -179,8 +196,8 @@ ogni sessione.
 
 - Sei Claude CLI sul Mac, nella radice del repository pynference
   (`/Volumes/Home/Alvise/pynference`). Il modello che ti guida gira sul PC e
-  ha 524.288 token di contesto: ogni sezione ci sta se segui le regole di 2.3
-  sul contesto.
+  ha 786.432 token di contesto, con la compattazione a 524.288: ogni sezione
+  ci sta se segui le regole di 2.3 sul contesto.
 - Lavori in tre modi:
   1. **`scripts/mac.sh 'COMANDO'`**: esegue COMANDO **sul Mac**, nella radice
      del repository, nel venv del Mac (torch con MPS), con
@@ -216,11 +233,14 @@ ogni sessione.
    ls pynference/gguf.py scripts/cpu.sh scripts/mac.sh
    scripts/mac.sh 'python -c "import torch; print(torch.__version__, torch.backends.mps.is_available())"'
    scripts/cpu.sh 'python -c "import torch; print(torch.__version__, torch.xpu.device_count())"'
-   ls -la /Volumes/Home/Alvise/gguf/
+   ls -la /Volumes/Home/gguf/ /Volumes/Home/Alvise/gguf/
    ```
 
    Il terzo deve stampare una versione e `True`; il quarto una versione e `0`;
-   l'ultimo deve elencare i tre file di «In breve».
+   l'ultimo deve elencare i file di «In breve» (i due dell'ordine 1 in
+   `/Volumes/Home/gguf/`; quelli dell'ordine 2 servono da S44: prima possono
+   mancare). «Operation not permitted» su `/Volumes/Home/gguf`: manca il
+   permesso di macOS (1.2 punto 3), fermati.
 2. `git status --porcelain` deve essere vuoto. Se non lo è: fermati ed elenca
    i file (non scartare modifiche di altri).
 3. `git rev-parse --abbrev-ref HEAD` deve stampare `engine`.
@@ -293,7 +313,7 @@ ogni sessione.
   - `tests/gpu/`: solo nei job del PC.
 - Ogni kernel Metal nuovo: prima il riferimento su CPU (torch su CPU in fp32,
   o `gguf-py` per le quantizzazioni), poi il test su MPS contro di esso, con
-  forme piccole **e** con le forme reali dei due modelli. Annota l'errore
+  forme piccole **e** con le forme reali dei modelli. Annota l'errore
   massimo nel report.
 - I test che usano file di modelli li saltano (`pytest.skip`) se il file
   manca.
@@ -311,7 +331,7 @@ ogni sessione.
 - Nessun download (M9), nessun `pip install`: il venv del Mac è dell'utente.
   Se manca un pacchetto, fermati (2.6).
 - Sul Mac scrivi solo nel repository e in `/tmp/pynference-*`;
-  `/Volumes/Home/Alvise/gguf/` è in sola lettura. Sul PC solo in
+  `/Volumes/Home/gguf/` e `/Volumes/Home/Alvise/gguf/` sono in sola lettura. Sul PC solo in
   `~/pynference` e `/tmp/pynference-*`; `/nvme` è in sola lettura.
 - Mai `sudo` (né `sysctl -w`, né `iogpu.wired_limit_mb`), `kill`, `pkill`,
   modifiche di sistema, processi non tuoi.
@@ -350,7 +370,7 @@ ogni sessione.
 - Modello diverso dai golden: trova il primo layer che diverge confrontando
   con il percorso **CPU** dello stesso codice (pochi layer, pesi dequantizzati
   con `gguf-py`) e, se serve, con i tensori intermedi di llama.cpp
-  (`llama_ref.sh dump` in un job del PC, sullo stesso file Q4_0).
+  (`llama_ref.sh dump` in un job del PC, sullo stesso file del Mac).
 - Un errore di MPS («not implemented for MPS», «MPS backend out of memory»,
   un crash di Metal): annota il messaggio esatto e l'operazione, poi cerca
   un'operazione torch equivalente supportata o un kernel Metal. Mai
@@ -443,9 +463,9 @@ Le sezioni leggono solo le voci che la scheda nomina.
 | --- | --- |
 | Mac Studio (dove girano agente e test) | `Mac16,9`, Apple **M4 Max**: 14 core CPU, 32 core GPU, **36 GiB** di memoria unificata, Metal 4; macOS 27.2.1; Xcode con il compilatore `metal`. Banda nominale ~410 GB/s (da misurare in S40) |
 | MacBook Air M5 | Non guidato dall'agente: è il controllo finale dell'utente (S48). Memoria da annotare nel report di S48. Con meno di ~24 GiB i modelli di 16–17 GB non entrano: va detto, non aggirato |
-| Python del Mac | `/Volumes/Home/Alvise/miniforge3/bin/python3.13` (3.13.12); venv in `.venv` del repository (`scripts/setup_env_mac.sh`). torch: la versione che `pip` ha installato, annotata in S40 |
-| Modelli sul Mac | `/Volumes/Home/Alvise/gguf/`: i tre file di «In breve». Gli stessi file sul PC: `/nvme/gguf/gemma-4/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf`, `/nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q4_0.gguf`, `/nvme/gguf/qwen3.8/Qwen3.8-27B-Q4_0.gguf` |
-| Golden Mac (da S40) | `tests/golden/gemma4-q4/`, `tests/golden/qwen35-q4/` (riferimento llama.cpp sul PC, **stesso file Q4_0**); testo della perplexity in `tests/golden/text/GPL-3` |
+| Python del Mac | `/Volumes/Home/Alvise/miniforge3/bin/python3.13` (3.13.12); venv in `.venv` del repository (`scripts/setup_env_mac.sh`): torch **2.15.0** (2026-12-08), `torch.mps.compile_shader` presente, l'esempio di 3.2 gira |
+| Modelli sul Mac | Ordine 1 in `/Volumes/Home/gguf/`, ordine 2 in `/Volumes/Home/Alvise/gguf/` (tabella «In breve»). Gli stessi file sul PC: `/nvme/gguf/gemma-4/gemma-4-12b-it-UD-Q4_K_XL.gguf`, `/nvme/gguf/gemma-4/mtp-gemma-4-12b-it-Q8_0.gguf`, `/nvme/gguf/gemma-4/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf`, `/nvme/gguf/gemma-4/mtp-gemma-4-31B-it-Q4_0.gguf`, `/nvme/gguf/qwen3.8/Qwen3.8-27B-Q4_0.gguf` |
+| Golden Mac (da S40) | `tests/golden/gemma4-12b/`, `tests/golden/gemma4-q4/`, `tests/golden/qwen35-q4/` (riferimento llama.cpp sul PC, **stesso file** del Mac); testo della perplexity in `tests/golden/text/GPL-3` |
 | PC | Come nel piano 2 (3.1): 2× Arc Pro B70, `/opt/llama.cpp`, canaro `scripts/regress.sh gemma4` |
 
 Misure di riferimento sul PC (S28/S39, Q8_0, due GPU): Gemma 29,0 token/s in
@@ -453,7 +473,8 @@ decode, Qwen3.8-27B 33,1. Non sono confrontabili con il Mac (un'altra
 quantizzazione, una GPU sola): servono solo come ordine di grandezza.
 
 **Memoria.** macOS lascia alla GPU una parte della memoria unificata
-(`torch.mps.recommended_max_memory()`, da annotare in S40); il resto serve al
+(`torch.mps.recommended_max_memory()`: **23,4 GiB** su questo Mac, letto il
+2026-12-08); il resto serve al
 sistema e all'agente. Modello (~16–17 GB) + KV a `--ctx 8192` + buffer devono
 stare **sotto** quel valore. Non si cambia il limite di sistema (2.3,
 Sicurezza): se non basta, si riduce `--ctx` e lo si scrive.
@@ -543,14 +564,15 @@ Sicurezza): se non basta, si riduce `--ctx` e lo si scrive.
   (`docs/plans/pynference/tools/fetch_ref.sh ggml/src/ggml-common.h`).
   I kernel Metal di llama.cpp (`ggml/src/ggml-metal/ggml-metal.metal`) si
   possono leggere con `fetch_ref.sh` come esempio di disposizione dei thread
-  per le GEMV Q4_0/Q4_1/Q5_K/Q6_K: si leggono, non si copiano a blocchi.
+  per le GEMV Q4_K/Q5_K/Q6_K/Q4_0/Q4_1: si leggono, non si copiano a blocchi.
 
 | Tipo | Blocco | Byte | Disposizione (gguf-py è il riferimento) |
 | --- | --- | --- | --- |
 | Q4_0 | 32 | 18 | `d` fp16, 16 byte di nibble; valore = (q − 8)·d; i primi 16 elementi sono i nibble bassi, gli altri 16 gli alti |
 | Q4_1 | 32 | 20 | `d`, `m` fp16, 16 byte; valore = q·d + m |
 | Q8_0 | 32 | 34 | `d` fp16, 32 int8 |
-| Q5_K | 256 | 176 | super-blocco con `d`, `dmin` fp16, scale/min a 6 bit, bit alti e nibble |
+| Q4_K | 256 | 144 | super-blocco: `d`, `dmin` fp16, 12 byte di scale/min a 6 bit per 8 sotto-blocchi da 32, 128 byte di nibble; valore = d·sc·q − dmin·m |
+| Q5_K | 256 | 176 | come Q4_K più 32 byte con il quinto bit di ogni valore |
 | Q6_K | 256 | 210 | nibble bassi, 2 bit alti, scale int8, `d` fp16 |
 
 ## 3.6 Contratti
@@ -623,7 +645,7 @@ class MLinear:                 # y = x @ W^T, W [N, K] in byte GGUF nativi sul d
     def dequant(self, out=None) -> torch.Tensor     # [N, K] bf16
     def rows_dequant(self, idx) -> torch.Tensor     # [len(idx), K] float32 (embedding)
 def make_dense(qtype, raw_numpy, n, k, device) -> "MLinear | QLinear"
-    # mps: MLinear per Q4_0, Q4_1, Q5_K, Q6_K, Q8_0, F16, BF16, F32
+    # mps: MLinear per Q4_K, Q5_K, Q6_K, Q8_0, Q4_0, Q4_1, F16, BF16, F32
     # xpu: QLinear.from_q8_0 come oggi (solo Q8_0; altri tipi: NotImplementedError di oggi)
 ```
 
@@ -632,8 +654,8 @@ I caricatori dei modelli (`_qlinear`, `_stack_rows`, l'embedding) chiamano
 Le divisioni TP non servono su MPS (`world == 1`).
 
 **C19 — Correttezza sul Mac.** Per ogni modello del Mac: C8 contro il golden
-di llama.cpp sullo **stesso file Q4_0** (S40), eseguito da
-`scripts/regress_mac.sh gemma4-q4|qwen35-q4` (S43, S44). Il decode veloce
+di llama.cpp sullo **stesso file** (S40), eseguito da
+`scripts/regress_mac.sh gemma4-12b|gemma4-q4|qwen35-q4` (S43, S44). Il decode veloce
 (S45) e lo speculativo (S47) si confrontano con il percorso torch dello stesso
 modello sul Mac con C12, e passano anche C19.
 
@@ -642,8 +664,9 @@ modello sul Mac con C12, e passano anche C19.
 ~2000 token:
 
 - decode ≥ **0,6 ×** il limite di banda, dove limite = banda misurata in S40 /
-  byte dei pesi letti per token (per Gemma Q4_0 ~17 GB: con ~350 GB/s il
-  limite è ~20 token/s e l'obiettivo ~12);
+  byte dei pesi letti per token (per il 12B ~7 GB: con ~350 GB/s il limite è
+  ~50 token/s e l'obiettivo ~30; per Gemma-31B Q4_0 ~17 GB: limite ~20,
+  obiettivo ~12);
 - prefill: annotato, nessuna soglia;
 - se llama.cpp per Metal è installato (1.2 punto 6): il rapporto con la sua
   velocità sullo stesso file, annotato.
@@ -652,10 +675,10 @@ modello sul Mac con C12, e passano anche C19.
 
 # Parte 4 — Le sezioni
 
-### S40 — Fatti sul Mac: MPS, Metal, memoria, banda; golden Q4_0
+### S40 — Fatti sul Mac: MPS, Metal, memoria, banda; golden dei modelli
 
 **Obiettivo.** Sapere con i numeri che cosa offre PyTorch su questo Mac prima
-di scrivere codice, e avere il riferimento dei due modelli Q4_0.
+di scrivere codice, e avere il riferimento dei tre modelli del Mac.
 
 **Requisiti.** Job GPU: 1 (golden sul PC).
 
@@ -664,8 +687,9 @@ di scrivere codice, e avere il riferimento dei due modelli Q4_0.
 add_argument`); `scripts/regress.sh` (come sono fatti i golden di `gemma4`);
 `ls tests/golden/gemma4`.
 
-**Puoi modificare.** `bench/mps_facts.py` (nuovo), `tests/golden/gemma4-q4/**`,
-`tests/golden/qwen35-q4/**`, `tests/golden/text/**` (nuovi).
+**Puoi modificare.** `bench/mps_facts.py` (nuovo), `tests/golden/gemma4-12b/**`,
+`tests/golden/gemma4-q4/**`, `tests/golden/qwen35-q4/**`, `tests/golden/text/**`
+(nuovi).
 
 **Passi.**
 
@@ -685,25 +709,25 @@ add_argument`); `scripts/regress.sh` (come sono fatti i golden di `gemma4`);
      bf16 su MPS; esito di entrambi;
    - operazioni torch su MPS che i modelli usano: `index_copy_`, `scatter_`,
      `topk`, `argmax`, `multinomial` con `torch.Generator(device="mps")`,
-     `masked_fill_`, `torch.matmul` fp32 [1, 5376]×[5376, 5376]: per
+     `masked_fill_`, `torch.matmul` fp32 [1, 3840]×[3840, 3840]: per
      ciascuna «ok» o il messaggio d'errore;
-   - caricamento: tempo per portare su MPS tutti i tensori del file Gemma Q4_0
+   - caricamento: tempo per portare su MPS tutti i tensori del file Gemma 12B
      (lettura con `pynference.gguf`, `torch.from_numpy(...).to("mps")`), e
      `driver_allocated_memory` alla fine. Poi libera tutto.
-3. **File.** sha256 dei tre file sul Mac (`shasum -a 256`, in `bg.sh` se lungo)
-   e degli originali sul PC (`scripts/cpu.sh 'sha256sum /nvme/gguf/...'`):
-   devono coincidere. Se `/nvme/gguf/gemma-4/expected.sha256` elenca il file
-   Gemma, confronta anche con quello. Tipi e numero di tensori per file
+3. **File.** sha256 dei file di «In breve» sul Mac (`shasum -a 256`, in
+   `bg.sh` se lungo) e delle copie sul PC (`scripts/cpu.sh 'sha256sum
+   /nvme/gguf/...'`): devono coincidere; scrivili nei «Valori». Tipi e numero di tensori per file
    (`python -m pynference.gguf FILE` sul Mac): devono tornare con «In breve».
-4. **Job S40-1 (PC): golden.** Per ciascuno dei due modelli Q4_0, sul file
-   del PC, lo stesso insieme di file di `tests/golden/gemma4` (`ref_probs.json`
+4. **Job S40-1 (PC): golden.** Per ciascuno dei tre modelli (12B, 31B Q4_0,
+   Qwen Q4_0), sul file del PC, lo stesso insieme di file di `tests/golden/gemma4` (`ref_probs.json`
    con `compare_probs.py fetch`,
    `ref_ppl.txt` con `llama_ref.sh ppl`, `tokens.json`/`template.json` dove il
    formato lo prevede); i prompt sono quelli di `compare_probs.py` (`PROMPTS`),
    e per Qwen il tokenizer si sceglie come fa `regress.sh` (`load_tokenizer`). Copia `/usr/share/common-licenses/GPL-3` in
    `$PYI_JOB_OUT` (serve sul Mac per la perplexity). Niente pynference nel job:
-   solo llama.cpp. Committa i golden in `tests/golden/gemma4-q4/`,
-   `tests/golden/qwen35-q4/` e il testo in `tests/golden/text/GPL-3`.
+   solo llama.cpp. Committa i golden in `tests/golden/gemma4-12b/`,
+   `tests/golden/gemma4-q4/`, `tests/golden/qwen35-q4/` e il testo in
+   `tests/golden/text/GPL-3`.
 
 **Trappole.** `recommended_max_memory` non è la memoria del Mac. Un kernel
 Metal che legge 1 GiB in un thread solo misura la latenza, non la banda: un
@@ -713,7 +737,7 @@ non supporlo.
 
 **Fatto quando.** Valori nel report (firma dei kernel compilati, banda, lancio,
 bf16, operazioni, caricamento, memoria consigliata); sha256 coincidenti;
-golden dei due modelli committati.
+golden dei tre modelli committati.
 
 ### S41 — Backend: pynference sul Mac senza toccare il PC
 
@@ -757,7 +781,7 @@ su MPS, M5); `tests/cpu/**`, `tests/mps/**` (nuova).
    stesso numero di test di prima (1057 passati / 53 saltati, o i numeri del
    report di S39 se diversi) più i nuovi.
 5. `tests/mps/test_backend.py`: su MPS, `TP()` ha `device.type == "mps"`;
-   costruire un `Gemma4` sul file Q4_0 del Mac arriva al **primo errore atteso**
+   costruire un `Gemma4` sul file del 12B arriva al **primo errore atteso**
    (`NotImplementedError` di `_check_q8` o un kernel senza versione MPS): il
    test verifica che l'errore sia quello e lo annota (C18 lo toglie in S42).
 6. Job S41-1: `tests/gpu` + `scripts/regress.sh gemma4` + `scripts/regress.sh
@@ -778,9 +802,9 @@ elencati); `tests/mps` verde; job S41-1 verde.
 
 **Una sessione per passo.**
 
-**Obiettivo.** Le matrici quantizzate dei due modelli funzionano su MPS:
-dequant e GEMV in Metal per Q4_0, Q4_1, Q5_K, Q6_K, Q8_0; i modelli densi
-caricano su MPS.
+**Obiettivo.** Le matrici quantizzate dei modelli del Mac funzionano su MPS:
+dequant e GEMV in Metal per Q4_K, Q5_K, Q6_K, Q8_0 (12B e il suo drafter) e
+Q4_0, Q4_1 (31B e Qwen); i modelli densi caricano su MPS.
 
 **Requisiti.** Job GPU: 1.
 
@@ -799,14 +823,17 @@ S40 (firma dei kernel, banda); `pynference/quant/weight.py` (classe
 
 1. `mps/metal.py` (C17) con un kernel di prova; test: compilazione una volta
    sola (cache), errore leggibile su un sorgente sbagliato.
-2. `shaders/quant.metal` + `mps/quant.py`: **dequant** dei cinque tipi in
-   bf16. Test contro `ref_dequant` (gguf-py) su righe reali lette dai due file
+2. `shaders/quant.metal` + `mps/quant.py`: **dequant** dei sei tipi in
+   bf16, nell'ordine Q4_K, Q6_K, Q5_K, Q8_0, Q4_0, Q4_1. Test contro
+   `ref_dequant` (gguf-py) su righe reali lette dai file (12B per i K, 31B o
+   Qwen per Q4_0/Q4_1; se i file dell'ordine 2 non ci sono ancora, blocchi
+   sintetici e la riga nel report)
    (alcune righe per tipo) e su blocchi sintetici: errore massimo ≤ 1
    ulp di bf16 sul valore dequantizzato.
 3. **GEMV M = 1** per gli stessi tipi: `y[n] = Σ_k W[n,k]·x[k]`, accumulo fp32,
    una riga (o poche) per threadgroup, riduzione con `simd_sum`. Test contro
    `ref_dequant(W) @ x` in fp32 su CPU: errore relativo ≤ 1e-3; forme reali
-   dei due modelli (tutte le coppie N×K che compaiono, elencate nel report).
+   dei modelli (tutte le coppie N×K che compaiono, elencate nel report).
    Misura la banda di ciascuna (byte dei pesi / tempo) e confrontala con
    quella di S40.
 4. `MLinear` e `make_dense` (C18), ramo MPS nei caricatori dei modelli; anche
@@ -825,15 +852,16 @@ riga GGUF non sono allineati a 4: leggi `uchar` o allinea per blocco.
 Embedding di Gemma: scalato come nel percorso di oggi (`embed_tokens`), non
 cambiare la formula.
 
-**Fatto quando.** Test verdi con errori annotati; i due modelli si caricano su
-MPS sotto la memoria consigliata; job S42-1 verde.
+**Fatto quando.** Test verdi con errori annotati; il 12B (e, se i file ci
+sono, il 31B e Qwen) si carica su MPS sotto la memoria consigliata; job S42-1
+verde.
 
-### S43 — Gemma-4-31B Q4_0 sul Mac: percorso torch, C8, chat ⛔
+### S43 — Gemma-4-12B sul Mac: percorso torch, C8, chat ⛔
 
 **Una sessione per passo.**
 
-**Obiettivo.** Gemma genera testo corretto sul Mac con il percorso torch
-(`--decode torch`) e passa C8 contro il golden Q4_0.
+**Obiettivo.** Gemma-4-12B genera testo corretto sul Mac con il percorso torch
+(`--decode torch`) e passa C8 contro il suo golden.
 
 **Requisiti.** Job GPU: 0.
 
@@ -854,9 +882,10 @@ MPS sotto la memoria consigliata; job S42-1 verde.
    torch: devono già andare. Test: 8 token di un prompt, logit finiti.
 2. Confronto per layer con la CPU: un `Gemma4` con 2 layer, stessi pesi, su CPU
    (pesi dequantizzati) e su MPS; differenza per layer nel report.
-3. `scripts/regress_mac.sh gemma4-q4`: come `regress.sh` ma sul Mac, un
-   processo, `--decode torch`, file in `/Volumes/Home/Alvise/gguf/`, golden in
-   `tests/golden/gemma4-q4/`, perplexity sul testo di `tests/golden/text/`.
+3. `scripts/regress_mac.sh gemma4-12b` (e già pronti, per S44, i nomi
+   `gemma4-q4` e `qwen35-q4`): come `regress.sh` ma sul Mac, un processo,
+   `--decode torch`, file e golden di 3.1, perplexity sul testo di
+   `tests/golden/text/`.
    Stampa PASS/FAIL per C8 e salva `ours_baseline.json`/`ours_ppl.txt` del Mac
    nella cartella dei golden. Eseguilo (in `bg.sh`).
 4. CLI sul Mac: `scripts/mac.sh 'python -m pynference.cli chat -m FILE'`
@@ -864,21 +893,24 @@ MPS sotto la memoria consigliata; job S42-1 verde.
    aggiunge `fused`) con un avviso di una riga. Prova non interattiva: due
    turni da stdin, risposta sensata, tempo per token annotato.
 
-**Trappole.** llama.cpp quantizza le attivazioni in Q8_1 nelle sue GEMV Q4_0:
-piccole differenze dei logit sono attese. Se C8 manca di poco (KL appena sopra
+**Trappole.** llama.cpp quantizza le attivazioni (Q8_1, Q8_K) nelle sue GEMV
+quantizzate: piccole differenze dei logit sono attese. Il 12B ha 48 layer,
+larghezza 3840, 16 teste e KV 8 (1 nei layer globali, uno ogni sei): tutto
+viene dal GGUF, nessuna costante del 31B nel codice. Se C8 manca di poco (KL appena sopra
 1e-2 su un prompt), non allargare la soglia: fermati con i numeri (2.6). Il
 percorso torch fa una GEMV per matrice e molti piccoli lanci: è lento, è
 previsto; la velocità è S45–S46.
 
-**Fatto quando.** C8 PASS sul Mac per Gemma Q4_0; chat da CLI funzionante.
+**Fatto quando.** C8 PASS sul Mac per Gemma-4-12B; chat da CLI funzionante.
 Poi il runner si ferma.
 
-### S44 — Qwen3.8-27B Q4_0 sul Mac: DeltaNet su MPS, C8
+### S44 — Gemma-4-31B e Qwen3.8-27B Q4_0 sul Mac: DeltaNet su MPS, C8
 
 **Una sessione per passo.**
 
-**Obiettivo.** Qwen genera testo corretto sul Mac con il percorso torch e
-passa C8.
+**Obiettivo.** Gemma-4-31B Q4_0 e Qwen generano testo corretto sul Mac con il
+percorso torch e passano C8. Il 31B usa lo stesso codice del 12B: per lui basta
+`regress_mac.sh gemma4-q4`.
 
 **Requisiti.** Job GPU: 1.
 
@@ -894,6 +926,9 @@ pubbliche e riferimenti `conv_ops_ref`, `delta_ops_ref`, `norm_gated_ops_ref`:
 
 **Passi.**
 
+0. Gemma-4-31B Q4_0: `scripts/regress_mac.sh gemma4-q4` (C8), memoria dopo il
+   caricamento rispetto ai 23,4 GiB; se non entra a `--ctx 8192`, il contesto
+   più grande che entra, nel report.
 1. DeltaNet su MPS, **prima corretto**: `deltanet.prefill`/`decode`/`gates`/
    `norm_gated` su un tensore MPS chiamano le versioni MPS; la prima versione
    può essere il riferimento torch (`*_ops_ref`) eseguito su MPS. Test su MPS
@@ -912,7 +947,8 @@ aggiorna sul posto: nessuna copia implicita (MPS può creare copie per tensori
 non contigui: `contiguous()` esplicito e scrittura nel tensore della cache).
 Qwen è un modello che ragiona: i prompt di C8 sono quelli del golden.
 
-**Fatto quando.** C8 PASS sul Mac per Qwen Q4_0; job S44-1 verde.
+**Fatto quando.** C8 PASS sul Mac per Gemma-4-31B Q4_0 e Qwen Q4_0; job S44-1
+verde.
 
 ### S45 — Decode veloce sul Mac: kernel Metal fusi
 
@@ -941,10 +977,10 @@ pubbliche elencate in 3.3); `_decode_body` di `gemma4.py` e `qwen35.py`; i
    Qwen, `deltanet.decode`, `conv_decode`, `gates`, `norm_gated_decode`,
    `norm_sigmoid_decode`. Test.
 3. `_decode_body` su MPS con `fast_decode` vero (`--decode fused`): C12 contro
-   `--decode torch` su 32 passi dei prompt golden, per entrambi i modelli;
+   `--decode torch` su 32 passi dei prompt golden, per i tre modelli (prima il 12B);
    poi `regress_mac.sh` con `fused` (C8).
 4. Misura con `bench/decode_profile.py` sul Mac (un processo): ms/token
-   `torch` e `fused`, per entrambi.
+   `torch` e `fused`, per i tre modelli.
 5. Job S45-1: `tests/gpu` + C10.
 
 **Trappole.** Sul Mac il costo di ogni lancio pesa (S40): meno kernel per token
@@ -982,7 +1018,7 @@ GEMV), S45 (tempi).
    prova la dequant in fp16 invece di bf16 (solo se C8 resta verde).
 4. Contesto lungo: decode a contesto ~8192, memoria massima; se supera
    `recommended_max_memory`, riduci il default di `--ctx` sul Mac e scrivilo.
-5. Tabella finale: decode @~60 e @~8192, prefill 2000, memoria, rapporto con
+5. Tabella finale, per i tre modelli: decode @~60 e @~8192, prefill 2000, memoria, rapporto con
    C20 (e con llama.cpp per Metal se installato, 1.2 punto 6).
 
 **Trappole.** Non misurare con il percorso strumentato: la corsa di misura è
@@ -996,8 +1032,8 @@ tabella nel report. Poi il runner si ferma.
 
 **Una sessione per passo.**
 
-**Obiettivo.** `--spec ngram` e `--spec mtp` funzionano sul Mac per Gemma e
-Qwen, con il testo identico a quello senza speculativo (C12, testo intero).
+**Obiettivo.** `--spec ngram` e `--spec mtp` funzionano sul Mac per Gemma
+(12B e 31B) e Qwen, con il testo identico a quello senza speculativo (C12, testo intero).
 
 **Requisiti.** Job GPU: 0–1 (1 se tocchi codice condiviso).
 
@@ -1018,9 +1054,11 @@ S36 («Note per le sezioni successive»); `verify`/`rollback` di `gemma4.py` e
 2. `attn_verify` e `deltanet.verify`/`conv_rebuild` in Metal; `verify` e
    `rollback` di Gemma e Qwen su MPS. Test C11 (dopo `verify` +
    `rollback(n)` il modello è indistinguibile da uno con n token).
-3. Drafter: n-gram (nessun kernel nuovo), MTP di Gemma dal file
-   `mtp-gemma-4-31B-it-Q4_0.gguf`, MTP di Qwen da `blk.64` del file Q4_0.
-4. `spec_bench` sul Mac (un processo) per i due modelli, con e senza
+3. Drafter: n-gram (nessun kernel nuovo); MTP del 12B dal file
+   `mtp-gemma-4-12b-it-Q8_0.gguf` (Q8_0, 4 blocchi, larghezza 1024: per
+   primo), MTP del 31B da `mtp-gemma-4-31B-it-Q4_0.gguf`, MTP di Qwen da
+   `blk.64` del file Q4_0.
+4. `spec_bench` sul Mac (un processo) per i tre modelli, con e senza
    speculativo: testo identico (C12) e velocità. Se Qwen sul Mac funziona,
    annotalo: sul PC lo speculativo di Qwen è un difetto noto (report S36), e
    un processo solo senza collettive è un dato utile per quel difetto.
@@ -1052,8 +1090,8 @@ un'ultima volta.
    8090'` in `bg.sh`; prova con `curl` (con e senza streaming, `stop`,
    `max_tokens`, due richieste di fila), poi spegnilo con il suo endpoint o
    chiudendo il processo che hai avviato tu.
-2. `regress_mac.sh gemma4-q4` e `qwen35-q4` (C19), `tests/mps`, `tests/cpu` sul
-   Mac.
+2. `regress_mac.sh gemma4-12b`, `gemma4-q4` e `qwen35-q4` (C19), `tests/mps`,
+   `tests/cpu` sul Mac.
 3. Job S48-1: `tests/gpu` + C10 + `regress.sh qwen35-27b` sul PC.
 4. Documentazione: in `README.md` la sezione «Not on the Mac» diventa
    «On a Mac (Apple Silicon)»: requisiti (macOS, memoria, `setup_env_mac.sh`),
@@ -1061,7 +1099,9 @@ un'ultima volta.
    variabili (`PYI_DEVICE`, `PYTORCH_ENABLE_MPS_FALLBACK`). In `docs/models.md`
    la tabella dei modelli sul Mac con velocità e memoria di S46/S47.
 5. Report con la tabella finale e l'elenco delle prove per il ⛔, compresa
-   la riga «MacBook Air M5: da provare dall'utente» con i comandi esatti.
+   la riga «MacBook Air M5: da provare dall'utente» con i comandi esatti
+   (con il 12B: entra nella memoria dell'Air; il 31B e Qwen solo se l'Air ha
+   almeno 32 GB).
 
 **Trappole.** Il MacBook Air non è raggiungibile dall'agente: non scrivere
 numeri del MacBook Air che non hai misurato.
@@ -1075,10 +1115,11 @@ numeri del MacBook Air che non hai misurato.
 ```bash
 scripts/mac.sh 'python -m pytest -q tests/mps 2>&1 | tail -n 20'
 scripts/mac.sh 'python -m pytest -q tests/cpu 2>&1 | tail -n 20'
-scripts/mac.sh 'python -m pynference.gguf /Volumes/Home/Alvise/gguf/Qwen3.8-27B-Q4_0.gguf | head'
+scripts/mac.sh 'python -m pynference.gguf /Volumes/Home/gguf/gemma-4-12b-it-UD-Q4_K_XL.gguf | head'
+scripts/mac.sh 'python -m pynference.cli chat -m /Volumes/Home/gguf/gemma-4-12b-it-UD-Q4_K_XL.gguf --decode torch'
 scripts/mac.sh 'python -m pynference.cli chat -m /Volumes/Home/Alvise/gguf/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf --decode torch'
 scripts/cpu.sh 'python -m pytest -q tests/cpu 2>&1 | tail -n 20'
-docs/plans/pynference/tools/bg.sh start S43-regress scripts/mac.sh 'scripts/regress_mac.sh gemma4-q4'
+docs/plans/pynference/tools/bg.sh start S43-regress scripts/mac.sh 'scripts/regress_mac.sh gemma4-12b'
 docs/plans/pynference/tools/fetch_ref.sh ggml/src/ggml-common.h
 ```
 

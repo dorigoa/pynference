@@ -2,7 +2,8 @@
 # Esegue di fila le sezioni dei piani docs/plans/pynference-plan.md (S1–S28),
 # docs/plans/pynference-spec-plan.md (S29–S39, speculative decoding) e
 # docs/plans/pynference-mac-plan.md (S40–S48, Apple Silicon) con Claude
-# CLI e il modello locale servito da Strata (profilo ~/.claude/strata.json).
+# CLI e il modello locale servito da Strata (profilo
+# ~/.claude/ubuntuhost-local-qwen4.json: Qwen4, compattazione a 524.288 token).
 # Ogni sezione, e ogni ripresa, gira in un processo `claude -p` nuovo: il
 # contesto riparte sempre da zero.
 #
@@ -46,7 +47,7 @@
 #   - un controllo iniziale fallisce (branch, working tree, server, altra sessione).
 # Le sezioni già "Completata" vengono saltate.
 #
-# Variabili: PYI_SETTINGS (default ~/.claude/strata.json), PYI_TUNNEL (1),
+# Variabili: PYI_SETTINGS (default ~/.claude/ubuntuhost-local-qwen4.json), PYI_TUNNEL (1),
 # PYI_TUNNEL_PORT (18000), PYI_HOST (ubuntu), MAX_STALLS (3),
 # MAX_ATTEMPTS (40), MAX_NUDGES (5), MAX_GPU_WINDOWS (15), ERROR_PAUSE (60),
 # PYI_RUNNER_NOTIFY=0 per niente notifiche di macOS; per Strata e il PC vedi
@@ -70,7 +71,7 @@ REPORTS=docs/plans/pynference/reports
 TOOLS=docs/plans/pynference/tools
 JOBS=docs/plans/pynference/jobs
 LOGDIR=scratch/logs/runner
-SETTINGS=${PYI_SETTINGS:-$HOME/.claude/strata.json}
+SETTINGS=${PYI_SETTINGS:-$HOME/.claude/ubuntuhost-local-qwen4.json}
 export PYI_SETTINGS=$SETTINGS
 MAX_STALLS=${MAX_STALLS:-3}
 MAX_ATTEMPTS=${MAX_ATTEMPTS:-40}

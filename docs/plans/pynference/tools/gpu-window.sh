@@ -19,7 +19,7 @@
 #
 # Variabili:
 #   PYI_HOST (ubuntu), PYI_DIR (pynference, relativo alla home del PC)
-#   PYI_SETTINGS (~/.claude/strata.json): da qui l'URL del server (ANTHROPIC_BASE_URL)
+#   PYI_SETTINGS (~/.claude/ubuntuhost-local-qwen4.json): da qui l'URL del server (ANTHROPIC_BASE_URL)
 #   PYI_STRATA_START (~/Strata/run-unsloth.sh --model iq4_xs-v31, script sul PC
 #     con i suoi argomenti, eseguito con bash; chiama `strata launch ... --no-tui`)
 #   PYI_STRATA_STOP ("strata launch --stop", comando sul PC)
@@ -31,7 +31,7 @@ set -u
 
 HOST=${PYI_HOST:-ubuntu}
 RDIR=${PYI_DIR:-pynference}
-SETTINGS=${PYI_SETTINGS:-$HOME/.claude/strata.json}
+SETTINGS=${PYI_SETTINGS:-$HOME/.claude/ubuntuhost-local-qwen4.json}
 STRATA_START=${PYI_STRATA_START:-'$HOME/Strata/run-unsloth.sh --model iq4_xs-v31'}
 STRATA_STOP=${PYI_STRATA_STOP:-'strata launch --stop'}
 # PATH dei comandi di Strata sul PC (la shell di ssh non legge ~/.profile)
