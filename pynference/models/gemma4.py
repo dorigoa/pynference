@@ -30,7 +30,7 @@ from .. import backend
 from .. import kernels as K
 from ..gguf import GGUFFile
 from ..parallel import TP
-from ..quant import QLinear
+from ..quant import TYPES, QLinear
 
 
 @dataclass
@@ -190,21 +190,29 @@ class Gemma4:
         if self.g.tensors[name].type != "Q8_0":
             raise NotImplementedError(f"{name}: {self.g.tensors[name].type} weights not supported yet (Q8_0 only)")
 
-    def _qlinear(self, *names: str, rows=None, cols=None) -> QLinear:
-        """Q8_0 weights of one or more [N, K] tensors stacked along N; rows=(r0, r1)
-        selects the same output rows of each one, cols=(c0, c1) the input columns."""
+    def _qlinear(self, *names: str, rows=None, cols=None):
+        """Dense weights of one or more [N, K] tensors stacked along N; rows=(r0, r1)
+        selects the same output rows of each one, cols=(c0, c1) the input columns.
+        Q8_0 only on XPU (today); on MPS the native type of each tensor (C18)."""
+        mps = self.tp.device.type == "mps"
         parts = []
         for name in names:
-            self._check_q8(name)
             t = self.g.tensors[name]
+            if not mps:
+                self._check_q8(name)
             K, N = t.shape
             r0, r1 = rows if rows else (0, N)
             raw = self.g.rows(name, r0, r1)
             if cols:
-                raw = raw[:, cols[0] // 32 * 34: cols[1] // 32 * 34]
+                ty = TYPES[t.type]
+                raw = raw[:, cols[0] // ty.block * ty.block_bytes:
+                             cols[1] // ty.block * ty.block_bytes]
                 K = cols[1] - cols[0]
-            parts.append(raw)
-        raw = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=0)
+            parts.append((t.type, raw))
+        if mps:
+            from ..mps import quant as mq
+            return mq.make_dense_parts(parts, K, self.tp.device)
+        raw = parts[0][1] if len(parts) == 1 else np.concatenate([p[1] for p in parts], axis=0)
         return QLinear.from_q8_0(raw, raw.shape[0], raw.shape[1] // 34 * 32, self.tp.device)
 
     def _load_layer(self, il: int) -> _Layer:
@@ -234,12 +242,21 @@ class Gemma4:
         L.out_scale = self._f32(p + "layer_output_scale.weight") if p + "layer_output_scale.weight" in self.g.tensors else None
         return L
 
-    def _stack_rows(self, names, row_ranges) -> QLinear:
+    def _stack_rows(self, names, row_ranges):
+        """Rows of several tensors stacked along N: one Q8_0 QLinear on XPU
+        (today); on MPS one MLinear when the qtypes agree, an MStacked when
+        they do not (the UD-Q4_K_XL 12B mixes Q4_K/Q5_K/Q6_K per layer)."""
+        mps = self.tp.device.type == "mps"
         parts = []
         for name, (r0, r1) in zip(names, row_ranges):
-            self._check_q8(name)
-            parts.append(self.g.rows(name, r0, r1))
-        raw = np.concatenate(parts, axis=0)
+            t = self.g.tensors[name]
+            if not mps:
+                self._check_q8(name)
+            parts.append((t.type, self.g.rows(name, r0, r1)))
+        if mps:
+            from ..mps import quant as mq
+            return mq.make_dense_parts(parts, t.shape[0], self.tp.device)
+        raw = np.concatenate([p[1] for p in parts], axis=0)
         return QLinear.from_q8_0(raw, raw.shape[0], raw.shape[1] // 34 * 32, self.tp.device)
 
     # ---- KV cache ----

@@ -9,9 +9,12 @@ Q4_K, Q6_K, Q5_K, Q8_0, Q4_0, Q4_1.
 """
 from __future__ import annotations
 
+import numpy as np
 import torch
+import torch.nn.functional as F
 
-from ..quant.types import TYPES
+from ..quant.types import TYPES, row_bytes
+from ..quant.weight import QWeight
 from . import metal
 
 #: qtype -> shader kernel that dequantizes one GGUF block to bf16
@@ -96,3 +99,167 @@ def gemv_native(qtype: str, raw: torch.Tensor, x: torch.Tensor, y: torch.Tensor)
     lib = metal.library("quant")
     getattr(lib, _GEMV_KERNEL[qtype])(raw, x, y, nblocks, rb, n,
                                        threads=n * _GROUP, group_size=_GROUP)
+
+
+# ---------------------------------------------------------------------------
+# C18: dense weights on MPS. `MLinear` is the MPS twin of `quant.weight`'s
+# QWeights (same public interface, QWeight); `make_dense` is what the model
+# loaders call when the device is MPS.
+
+class MLinear(QWeight):
+    """y = x @ W^T for W [N, K] in native GGUF bytes on MPS (contract C18).
+
+    The six dense quantized types run this module's Metal kernels: GEMV for
+    M == 1, dequant to bf16 + torch matmul for M > 1 (the fused M-row GEMV
+    for 2 <= M <= 8 comes in S47). F16/BF16/F32 hold the raw float bytes and
+    run plain torch, like their XPU twins in `quant/weight.py`.
+    """
+
+    _FLOAT_DTYPE = {"F32": torch.float32, "F16": torch.float16,
+                    "BF16": torch.bfloat16}
+
+    def __init__(self, qtype: str, raw: torch.Tensor, n: int, k: int):
+        rb = row_bytes(qtype, k)
+        if raw.dtype != torch.uint8 or tuple(raw.shape) != (n, rb):
+            raise ValueError(
+                f"{qtype}: raw must be uint8 {(n, rb)}, got {raw.dtype} {tuple(raw.shape)}")
+        if not raw.is_contiguous():
+            raise ValueError("raw must be contiguous (S40: kernels read the raw pointer)")
+        self.qtype, self.raw, self.N, self.K = qtype, raw, n, k
+
+    @property
+    def nbytes(self) -> int:
+        return self.raw.numel()
+
+    def _w(self) -> torch.Tensor:
+        """The float view of the raw bytes of F16/BF16/F32."""
+        return self.raw.view(self._FLOAT_DTYPE[self.qtype]).view(self.N, self.K)
+
+    def dequant(self, out: torch.Tensor | None = None) -> torch.Tensor:
+        """[N, K] bf16."""
+        if self.qtype in DENSE_TYPES:
+            if out is None:
+                out = torch.empty(self.N, self.K, dtype=torch.bfloat16,
+                                  device=self.raw.device)
+            dequant_native(self.qtype, self.raw, out)
+            return out
+        w = self._w()
+        return out.copy_(w) if out is not None else w.to(torch.bfloat16)
+
+    def __call__(self, x: torch.Tensor) -> torch.Tensor:
+        """x [M, K] (or [K]) float32 -> [M, N] float32, fp32 accumulation."""
+        if x.shape[-1] != self.K:
+            raise ValueError(f"x has K={x.shape[-1]}, weight has K={self.K}")
+        if x.numel() == self.K and self.qtype in DENSE_TYPES:   # decode: GEMV
+            y = torch.empty(1, self.N, dtype=torch.float32, device=x.device)
+            gemv_native(self.qtype, self.raw, x.reshape(-1).float().contiguous(), y)
+            return y
+        x2 = x.reshape(-1, self.K).float()
+        if self.qtype in DENSE_TYPES:
+            return F.linear(x2.to(torch.bfloat16), self.dequant()).float()
+        if self.qtype == "F32":
+            return x2 @ self._w().T
+        return F.linear(x2.to(torch.bfloat16), self._w().to(torch.bfloat16)).float()
+
+    def gemm(self, x: torch.Tensor) -> torch.Tensor:
+        """y = x @ W^T for 2 <= M <= 8 rows (C11: verify uses it). The fused
+        M-row Metal GEMV comes in S47; until then the M > 1 path of
+        `__call__` (dequant bf16 + matmul)."""
+        return self(x)
+
+    def rows(self, a: int, b: int) -> "MLinear":
+        """Rows [a, b) as an MLinear sharing the same bytes (zero copy: GGUF
+        blocks are row-local). The MPS twin of the loaders' `_rows_view`."""
+        return MLinear(self.qtype, self.raw[a:b], b - a, self.K)
+
+    def rows_dequant(self, idx: torch.Tensor) -> torch.Tensor:
+        """Rows idx as float32 [len(idx), K] (embedding lookups)."""
+        idx = idx.to(self.raw.device)
+        if self.qtype in DENSE_TYPES:
+            out = torch.empty(idx.numel(), self.K, dtype=torch.bfloat16,
+                              device=self.raw.device)
+            dequant_native(self.qtype, self.raw[idx].contiguous(), out)
+            return out.float()
+        return self._w()[idx].float()
+
+
+class MStacked(QWeight):
+    """Several weights stacked along N, the MPS twin of concatenating raw
+    rows of same-layout tensors. The qtypes may differ (Gemma 4 stacks the
+    mixed Q4_K/Q5_K/Q6_K attn_q/attn_k/attn_v of one layer in a single
+    `L.qkv`), so the parts are called in order and the outputs concatenated;
+    `qtype` is None when the parts are mixed.
+    """
+
+    def __init__(self, parts):
+        parts = list(parts)
+        if not parts:
+            raise ValueError("MStacked needs at least one weight")
+        ks = {p.K for p in parts}
+        if len(ks) != 1:
+            raise ValueError(f"MStacked: different K {[p.K for p in parts]}")
+        self.parts, self.K, self.N = parts, ks.pop(), sum(p.N for p in parts)
+        types = {p.qtype for p in parts}
+        self.qtype = types.pop() if len(types) == 1 else None
+
+    @property
+    def raw_device(self):
+        return self.parts[0].raw.device
+
+    @property
+    def nbytes(self) -> int:
+        return sum(p.nbytes for p in self.parts)
+
+    def __call__(self, x: torch.Tensor) -> torch.Tensor:
+        return torch.cat([p(x) for p in self.parts], dim=-1)
+
+    def gemm(self, x: torch.Tensor) -> torch.Tensor:
+        return self(x)
+
+    def dequant(self, out: torch.Tensor | None = None) -> torch.Tensor:
+        w = torch.cat([p.dequant() for p in self.parts], dim=0)
+        return out.copy_(w) if out is not None else w
+
+    def rows_dequant(self, idx: torch.Tensor) -> torch.Tensor:
+        """Rows idx of the stacked space, each part serving its own range."""
+        idx = idx.to(self.raw_device)
+        out = torch.empty(idx.numel(), self.K, dtype=torch.float32,
+                          device=self.raw_device)
+        a = 0
+        for p in self.parts:
+            m = (idx >= a) & (idx < a + p.N)
+            if bool(m.any()):
+                out[m] = p.rows_dequant(idx[m] - a)
+            a += p.N
+        return out
+
+
+def make_dense(qtype: str, raw_numpy, n: int, k: int, device):
+    """Raw GGUF bytes of an [n, k] matrix -> the dense weight of `device`
+    (contract C18).
+
+    mps: `MLinear` for the six dense quantized types and F16/BF16/F32.
+    xpu: today's `QLinear.from_q8_0` for Q8_0; the other types raise the
+    `NotImplementedError` the loaders raise today.
+    """
+    raw = np.ascontiguousarray(raw_numpy).reshape(n, row_bytes(qtype, k))
+    if torch.device(device).type == "mps":
+        if qtype in DENSE_TYPES or qtype in MLinear._FLOAT_DTYPE:
+            return MLinear(qtype, torch.from_numpy(raw).to(device), n, k)
+        raise NotImplementedError(f"{qtype}: no Metal dense weight yet")
+    if qtype == "Q8_0":
+        from ..quant.q8_0 import QLinear, q8_0_to_device   # lazy: pulls in Triton
+        return QLinear(*q8_0_to_device(raw, n, k, device))
+    raise NotImplementedError(f"{qtype} weights not supported yet (Q8_0 only)")
+
+
+def make_dense_parts(parts, k: int, device):
+    """[(qtype, raw [n, row_bytes])] stacked along N -> one `MLinear` when
+    all qtypes agree (raw rows concatenate exactly: GGUF blocks are
+    row-local), an `MStacked` otherwise. The MPS branch of the loaders."""
+    types = {q for q, _ in parts}
+    if len(types) == 1:
+        raw = parts[0][1] if len(parts) == 1 else \
+            np.concatenate([r for _, r in parts], axis=0)
+        return make_dense(types.pop(), raw, raw.shape[0], k, device)
+    return MStacked([make_dense(q, r, r.shape[0], k, device) for q, r in parts])

@@ -42,6 +42,7 @@ import torch.nn.functional as F
 from .. import backend
 from ..gguf import GGUFFile
 from ..parallel import TP
+from ..quant.types import TYPES          # block arithmetic; no Triton here
 # ..quant (QLinear) and ..deltanet (Triton) are imported inside the helpers
 # that need them: importing Triton at module load breaks the TRITON_INTERPRET
 # contract of tests/cpu (S15/S20 reports).
@@ -295,42 +296,78 @@ class Qwen35:
             raise NotImplementedError(f"{name}: {self.g.tensors[name].type} weights not supported yet (Q8_0 only)")
 
     def _q_rows(self, name: str, runs, cols=None):
-        """Q8_0 [K, N] weight; output (N) rows gathered by `runs` (start, len),
-        optional contiguous input (K) column slice, block-aligned."""
+        """[K, N] weight; output (N) rows gathered by `runs` (start, len),
+        optional contiguous input (K) column slice, block-aligned. Q8_0 only
+        on XPU (today); on MPS the native type of the tensor (C18)."""
         from ..quant import QLinear
-        self._check_q8(name)
+        t = self.g.tensors[name]
+        mps = self.tp.device.type == "mps"
+        if not mps:
+            self._check_q8(name)
         raw = np.concatenate([self.g.rows(name, a, a + l) for a, l in runs], axis=0)
         if cols:
-            raw = raw[:, cols[0] // 32 * 34: cols[1] // 32 * 34]
+            ty = TYPES[t.type]
+            raw = raw[:, cols[0] // ty.block * ty.block_bytes:
+                         cols[1] // ty.block * ty.block_bytes]
+            k = cols[1] - cols[0]
+        else:
+            k = t.shape[0]
         self._dense_bytes += raw.nbytes
+        if mps:
+            from ..mps import quant as mq
+            return mq.make_dense(t.type, raw, raw.shape[0], k, self.tp.device)
         return QLinear.from_q8_0(raw, raw.shape[0], raw.shape[1] // 34 * 32, self.tp.device)
 
     def _q_cols(self, name: str, col_runs):
-        """Q8_0 weight, all rows, input (K) columns gathered by 32-aligned `col_runs`."""
+        """Weight, all rows, input (K) columns gathered by block-aligned `col_runs`.
+        Q8_0 only on XPU (today); on MPS the native type (C18)."""
         from ..quant import QLinear
-        self._check_q8(name)
-        K, N = self.g.tensors[name].shape
-        parts = [self.g.rows(name, 0, N)[:, a // 32 * 34: (a + l) // 32 * 34] for a, l in col_runs]
+        t = self.g.tensors[name]
+        mps = self.tp.device.type == "mps"
+        if not mps:
+            self._check_q8(name)
+        ty = TYPES[t.type]
+        N = t.shape[1]
+        parts = [self.g.rows(name, 0, N)[:, a // ty.block * ty.block_bytes:
+                                        (a + l) // ty.block * ty.block_bytes]
+                 for a, l in col_runs]
         raw = np.concatenate(parts, axis=1)
         self._dense_bytes += raw.nbytes
+        if mps:
+            from ..mps import quant as mq
+            return mq.make_dense(t.type, raw, raw.shape[0], sum(l for _, l in col_runs),
+                                 self.tp.device)
         return QLinear.from_q8_0(raw, raw.shape[0], raw.shape[1] // 34 * 32, self.tp.device)
 
     def _q_rows_multi(self, parts):
-        """One QLinear [sum N, K] from the output rows of several same-K Q8_0
-        tensors (S22 merged GEMVs: ffn gate|up, ssm alpha|beta). Q8_0 blocks
-        are row-local, so raw-row concatenation across tensors is exact."""
+        """One [sum N, K] weight from the output rows of several same-K
+        tensors (S22 merged GEMVs: ffn gate|up, ssm alpha|beta). GGUF blocks
+        are row-local, so raw-row concatenation across same-type tensors is
+        exact; on MPS mixed qtypes (the Q4_0 file has F32 ssm_alpha/beta)
+        become an MStacked instead."""
         from ..quant import QLinear
-        raws = []
+        mps = self.tp.device.type == "mps"
+        typed = []
         for name, runs in parts:
-            self._check_q8(name)
-            raws.append(np.concatenate([self.g.rows(name, a, a + l) for a, l in runs], axis=0))
-        raw = np.concatenate(raws, axis=0)
+            t = self.g.tensors[name]
+            if not mps:
+                self._check_q8(name)
+            typed.append((t.type, t.shape[0],
+                          np.concatenate([self.g.rows(name, a, a + l) for a, l in runs], axis=0)))
+        raw = np.concatenate([r for _, _, r in typed], axis=0)
         self._dense_bytes += raw.nbytes
+        if mps:
+            from ..mps import quant as mq
+            return mq.make_dense_parts([(q, r) for q, _, r in typed], typed[0][1],
+                                       self.tp.device)
         return QLinear.from_q8_0(raw, raw.shape[0], raw.shape[1] // 34 * 32, self.tp.device)
 
     def _rows_view(self, lin, a: int, b: int):
-        """Rows [a, b) of a QLinear as a sub-QLinear (zero copy: QLinear is
-        just qs int8 [N, K] + d fp16 [N, K/32], both row-indexable)."""
+        """Rows [a, b) of a dense weight as a sub-weight (zero copy: QLinear
+        is qs int8 [N, K] + d fp16 [N, K/32] and MLinear is raw GGUF bytes,
+        both row-indexable)."""
+        if self.tp.device.type == "mps":
+            return lin.rows(a, b)
         from ..quant import QLinear
         return QLinear(lin.qs[a:b], lin.d[a:b])
 

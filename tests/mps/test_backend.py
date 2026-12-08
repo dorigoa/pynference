@@ -36,22 +36,25 @@ def test_tp_on_real_mps(monkeypatch):
 
 
 def test_gemma4_12b_first_expected_error(monkeypatch):
-    """Building the 12B on MPS reaches the first expected error: the dense
-    models accept Q8_0 only, so `_check_q8` rejects the Q4_K embedding with
-    NotImplementedError. C18 (S42) adds the Metal dequant and removes this."""
+    """S41: building the 12B on MPS reached the first expected error (`_check_q8`
+    rejecting the Q4_K/Q5_K embedding). C18 (S42) added the Metal dequant, so the
+    model now builds; the first expected error moved further ahead to the fused
+    decode kernels (`kernels.py`, no MPS version yet): a single-token forward
+    raises the Triton stand-in's "Triton kernels need an XPU device". The prefill
+    path (torch matmul over the dequantized weights) already works."""
     _clean_env(monkeypatch)
     if not os.path.exists(GEMMA4_12B):
         pytest.skip(f"{GEMMA4_12B} not present")
     tp = TP()
     assert tp.device.type == "mps"
     g = GGUFFile(GEMMA4_12B)
-    with pytest.raises(NotImplementedError) as excinfo:
-        Gemma4(g, tp)
-    # The first tensor loaded is token_embd.weight: the error must be
-    # _check_q8's, not something else on the way (rope tables, config, ...).
-    # Its type in this file is Q5_K (the plan's table lists Q4_K first, but
-    # the embedding itself is Q5_K), so match the message generically.
-    emb_type = g.tensors["token_embd.weight"].type
-    assert emb_type != "Q8_0"
-    assert (f"token_embd.weight: {emb_type} weights not supported yet "
-            "(Q8_0 only)") == str(excinfo.value)
+    model = Gemma4(g, tp)                       # C18: the build no longer raises
+    assert model.tp.device.type == "mps"
+    # Prefill (torch path over the MLinear weights) works on MPS.
+    out = model.forward([1, 2, 3])
+    assert out.shape == (model.cfg.n_vocab,)
+    # The first error is now the fused single-token decode path (Triton, no MPS).
+    with pytest.raises(RuntimeError, match="Triton kernels need an XPU device"):
+        model.forward([1])
+    del model, g
+    torch.mps.empty_cache()

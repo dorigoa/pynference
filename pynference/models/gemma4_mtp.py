@@ -56,7 +56,7 @@ from .. import backend
 from .. import kernels as K
 from ..gguf import GGUFFile
 from ..parallel import TP
-from ..quant import QLinear
+from ..quant import TYPES, QLinear
 from .gemma4 import Gemma4, rms_norm, rope_neox, rope_table
 
 
@@ -235,32 +235,46 @@ class Gemma4MTP:
             return None
         return np.array(self.g.raw(name).view(np.float32))
 
-    def _linear(self, name: str, rows=None, cols=None) -> QLinear:
-        """The Q8_0 weight [N, K] of this file as a `QLinear`; `rows=(r0, r1)` keeps output
-        rows, `cols=(c0, c1)` input columns (the same block arithmetic `Gemma4._qlinear` uses)."""
+    def _linear(self, name: str, rows=None, cols=None):
+        """The dense weight [N, K] of this file; `rows=(r0, r1)` keeps output
+        rows, `cols=(c0, c1)` input columns (the same block arithmetic
+        `Gemma4._qlinear` uses). Q8_0 only on XPU (today); on MPS the native
+        type of the tensor (C18)."""
         t = self.g.tensors[name]
-        if t.type != "Q8_0":
+        mps = self.tp.device.type == "mps"
+        if not mps and t.type != "Q8_0":
             raise NotImplementedError(f"{name}: {t.type} weights not supported yet (Q8_0 only)")
         K, N = t.shape
         r0, r1 = rows if rows else (0, N)
         raw = self.g.rows(name, r0, r1)
         if cols:
-            raw = raw[:, cols[0] // 32 * 34: cols[1] // 32 * 34]
+            ty = TYPES[t.type]
+            raw = raw[:, cols[0] // ty.block * ty.block_bytes:
+                         cols[1] // ty.block * ty.block_bytes]
+            K = cols[1] - cols[0]
+        if mps:
+            from ..mps import quant as mq
+            return mq.make_dense(t.type, raw, raw.shape[0], K, self.tp.device)
         return QLinear.from_q8_0(raw, raw.shape[0], raw.shape[1] // 34 * 32, self.tp.device)
 
-    def _linear_stack(self, names: list[str]) -> QLinear:
+    def _linear_stack(self, names: list[str]):
         """Two [N, K] weights of the same shape stacked on the output rows into one [2N, K]
-        `QLinear` (`ffn_gate` + `ffn_up` for `K.gelu_mul`), as `Gemma4._stack_rows` does for
-        the target. A Q8_0 block covers 32 columns of one row, so raw blocks of two matrices
-        of the same `K` concatenate along the rows as they are (S34 step 2)."""
+        weight (`ffn_gate` + `ffn_up` for `K.gelu_mul`), as `Gemma4._stack_rows` does for
+        the target. A GGUF block covers whole columns of one row, so raw blocks of two
+        same-type matrices of the same `K` concatenate along the rows as they are
+        (S34 step 2); on MPS mixed qtypes become an MStacked."""
+        mps = self.tp.device.type == "mps"
         parts = []
         for name in names:
             t = self.g.tensors[name]
-            if t.type != "Q8_0":
+            if not mps and t.type != "Q8_0":
                 raise NotImplementedError(f"{name}: {t.type} weights not supported yet (Q8_0 only)")
             n_out = int(t.shape[1])
-            parts.append(self.g.rows(name, 0, n_out))
-        raw = np.concatenate(parts, axis=0)
+            parts.append((t.type, self.g.rows(name, 0, n_out)))
+        if mps:
+            from ..mps import quant as mq
+            return mq.make_dense_parts(parts, t.shape[0], self.tp.device)
+        raw = np.concatenate([p[1] for p in parts], axis=0)
         return QLinear.from_q8_0(raw, raw.shape[0], raw.shape[1] // 34 * 32, self.tp.device)
 
     # ---- the step ----
