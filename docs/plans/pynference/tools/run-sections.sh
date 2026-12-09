@@ -82,6 +82,8 @@
 # Variabili: PYI_SETTINGS (default ~/.claude/ubuntuhost-local-qwen4.json), PYI_TUNNEL (1),
 # PYI_TUNNEL_PORT (18000), PYI_HOST (ubuntu), MAX_STALLS (3),
 # MAX_ATTEMPTS (40), MAX_NUDGES (5), LOOP_REPEAT (8), MAX_GPU_WINDOWS (15), ERROR_PAUSE (60),
+# PYI_ADD_DIRS ("/Volumes/Home/gguf /Volumes/Home/Alvise/gguf": cartelle fuori dal
+# repository che Claude CLI può leggere, --add-dir; vuota per nessuna);
 # PYI_RUNNER_NOTIFY=0 per niente notifiche di macOS; per Strata e il PC vedi
 # tools/gpu-window.sh (PYI_STRATA_START, PYI_HOST, ...).
 # Log completi: scratch/logs/runner/ (un file .jsonl per tentativo).
@@ -130,6 +132,10 @@ STRATA_URL=${PYI_STRATA_URL:-http://127.0.0.1:8080}
 STRATA_URL=${STRATA_URL%/}
 STRATA_COMPACT=${PYI_STRATA_COMPACT:-222822}
 STRATA_SETTINGS=$LOGDIR/settings-strata.json
+# Cartelle fuori dal repository che Claude CLI può leggere (--add-dir): senza,
+# un comando su un percorso fuori dal repository chiede conferma e, senza
+# nessuno che risponda, viene negato (S44: `ls /Volumes/Home/gguf`).
+read -r -a ADD_DIRS <<< "${PYI_ADD_DIRS-/Volumes/Home/gguf /Volumes/Home/Alvise/gguf}"
 CHECKPOINTS=" 6 17 21 26 28 32 34 36 39 43 46 48 "
 LAST_SECTION=48
 
@@ -158,7 +164,12 @@ DENY=(
   "Bash($TOOLS/gpu-window.sh*)" "Bash($TOOLS/run-sections.sh*)" "Bash($TOOLS/llama_ref.sh*)"
   "Bash(git push*)" "Bash(git pull*)" "Bash(git fetch*)" "Bash(git reset*)" "Bash(git clean*)"
   "Bash(git stash*)" "Bash(git restore*)" "Bash(git checkout*)" "Bash(git switch*)"
-  "Bash(git rebase*)" "Bash(git merge*)" "Bash(git branch -*)" "Bash(git tag*)"
+  "Bash(git rebase*)" "Bash(git merge*)" "Bash(git tag*)"
+  # git branch che cambia i branch (non "git branch --show-current", permesso)
+  "Bash(git branch -d*)" "Bash(git branch -D*)" "Bash(git branch -m*)" "Bash(git branch -M*)"
+  "Bash(git branch -c*)" "Bash(git branch -C*)" "Bash(git branch -f*)" "Bash(git branch -u*)"
+  "Bash(git branch --delete*)" "Bash(git branch --move*)" "Bash(git branch --copy*)"
+  "Bash(git branch --force*)" "Bash(git branch --set-upstream*)" "Bash(git branch --unset-upstream*)"
   "Bash(git commit --amend*)" "Bash(git remote*)"
   "Bash(kill*)" "Bash(pkill*)" "Bash(killall*)" "Bash(sudo*)"
 )
@@ -587,6 +598,7 @@ run_claude() { # $1 = numero della sezione, $2 = prompt, $3 = sessione da contin
   printf '%s\n' "$2" | sh -c 'echo $$ > "$0"; exec "$@"' "$pidf" claude -p --settings "$CLAUDE_SETTINGS" ${resume[@]+"${resume[@]}"} \
       --permission-mode acceptEdits --permission-prompts none \
       --allowedTools "${ALLOW[@]}" --disallowedTools "${DENY[@]}" \
+      ${ADD_DIRS[@]+--add-dir "${ADD_DIRS[@]}"} \
       --output-format stream-json --verbose \
     | tee "$log" | { python3 -I -X utf8 -u -c "$VIEWER"; cat >/dev/null; }
   rc=${PIPESTATUS[1]}
