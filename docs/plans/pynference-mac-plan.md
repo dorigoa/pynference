@@ -682,7 +682,14 @@ C8 si misura **contro lo scarto di llama.cpp fra due backend**:
   pareggio, come C8) **oppure** se anche Metal diverge allo stesso passo o
   prima.
 - Prompt identici per 24 passi: almeno min(3, quelli di Metal) su 4.
-- Perplexity: |Δ| rispetto al golden ≤ max(1%, 1,5 × |Δ| di Metal).
+- Perplexity: |Δ| rispetto al golden ≤ max(1%, 1,5 × |Δ| di Metal), e
+  almeno **5% se la perplexity del golden è ≥ 100** (decisione del
+  proprietario, 2026-12-09, dopo il blocco di S44). Sui modelli che danno
+  centinaia sul testo GPL-3 (i Gemma) la perplexity è caotica: due backend di
+  llama.cpp stessi si scostano di qualche percento (Metal +3,87% sul 12B), e
+  un solo campione di Metal non basta a stimare il rumore (sul 31B Q4 Metal è
+  venuto a +0,22%, noi a +2,59%). Il 5% è circa 1,5 × il 3,87% del 12B. Sotto
+  100 (Qwen, ~1,03) resta l'1%: lì la perplexity è stabile.
 - Le soglie di C8 restano il minimo: dove llama.cpp Metal le rispetta,
   valgono così come sono. Un nostro bug ci rende peggiori di llama.cpp, e
   quindi viene ancora preso.
@@ -954,7 +961,8 @@ C19 (relative al rumore di llama.cpp Metal).
 quantizzate: piccole differenze dei logit sono attese. Il 12B ha 48 layer,
 larghezza 3840, 16 teste e KV 8 (1 nei layer globali, uno ogni sei): tutto
 viene dal GGUF, nessuna costante del 31B nel codice. Le soglie sono quelle di
-C19 (max delle soglie di C8 e di 1,5 × lo scarto di Metal): non allargarle
+C19 (max delle soglie di C8 e di 1,5 × lo scarto di Metal; per la perplexity
+anche il 5% quando il golden è ≥ 100): non allargarle
 oltre, e non rigenerare `metal_*` per far passare un run. Se manca di poco,
 fermati con i numeri (2.6). Il
 percorso torch fa una GEMV per matrice e molti piccoli lanci: è lento, è
@@ -1005,6 +1013,15 @@ pubbliche e riferimenti `conv_ops_ref`, `delta_ops_ref`, `norm_gated_ops_ref`:
      c'è; `tests/cpu` tutto verde;
    - `bench/ppl.py` non si tocca: legge già `tok.add_bos`;
    - poi `regress_mac.sh gemma4-q4` deve uscire 0.
+   **Soglia della perplexity (decisione dell'owner, 2026-12-09, dopo il
+   secondo blocco).** Con il BOS gemma4-q4 dà 587,45 contro 572,63 (+2,59%),
+   oltre l'1%. C19 ora dice: almeno 5% se la perplexity del golden è ≥ 100.
+   In `scripts/regress_mac.sh`, controllo della perplexity:
+   `limit = max(1e-2, 1.5 * noise, 5e-2 if ref_ppl >= 100 else 0.0)`, con un
+   commento che rimanda a C19; la riga stampata dice anche quale termine ha
+   deciso il limite. Nient'altro cambia (C8, `compare_probs.py`, golden).
+   Poi `regress_mac.sh gemma4-q4` deve uscire 0; `regress_mac.sh gemma4-12b`
+   deve restare PASS (il suo limite era già 5,8%).
 1. DeltaNet su MPS, **prima corretto**: `deltanet.prefill`/`decode`/`gates`/
    `norm_gated` su un tensore MPS chiamano le versioni MPS; la prima versione
    può essere il riferimento torch (`*_ops_ref`) eseguito su MPS. Test su MPS
@@ -1024,9 +1041,9 @@ non contigui: `contiguous()` esplicito e scrittura nel tensore della cache).
 Qwen è un modello che ragiona: i prompt di C8 sono quelli del golden.
 Passo 0: non rigenerare i golden né il riferimento Metal per far passare la
 perplexity, e non aggiungere il BOS altrove (`ppl.py`, `regress_mac.sh`,
-testo con `<bos>`). Se con il BOS la perplexity resta oltre il limite di C19
-(sul chunk 0 lo scarto era 3,2%), fermati: è una domanda di soglia per
-l'owner, con i numeri per chunk nel report.
+testo con `<bos>`). Il 5% della perplexity vale solo con golden ≥ 100: non
+estenderlo ad altri modelli né alle soglie di C8. Se gemma4-q4 resta oltre
+il 5%, fermati con i numeri per chunk nel report.
 
 **Fatto quando.** C8 PASS sul Mac (soglie di C19, riferimento Metal di ciascun modello generato
 e committato da `regress_mac.sh`) per Gemma-4-31B Q4_0 e Qwen Q4_0; job S44-1
