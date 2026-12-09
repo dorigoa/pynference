@@ -1,0 +1,10 @@
+  loaded 10/64 layers (2s)
+  loaded 20/64 layers (3s)
+  loaded 30/64 layers (5s)
+  loaded 40/64 layers (7s)
+  loaded 50/64 layers (7s)
+  loaded 60/64 layers (8s)
+  qwen35: load done in 8.1s
+7637 tokens, 8 chunks of 512
+[1]1.0058,[2]1.0278,[3]1.0303,[4]1.0312,[5]1.0352,[6]1.0327,[7]1.0316,[8]1.0361,
+Final estimate: PPL = 1.0361 +/- 0.00856  (2040 scored tokens, 27.9s)

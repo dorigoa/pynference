@@ -63,10 +63,13 @@ import sys
 sys.path.insert(0, os.getcwd())
 from pynference.tokenizer import load_tokenizer  # noqa: E402
 
-module, argv = sys.argv[1], sys.argv[2:]
+path, argv = sys.argv[1], sys.argv[2:]
+# The caller passes a path ("bench/compare_probs.py"); __import__ needs a
+# dotted module name ("bench.compare_probs").
+module = path[:-3].replace("/", ".") if path.endswith(".py") else path.replace("/", ".")
 mod = __import__(module, fromlist=["main"])
 mod.Tokenizer = load_tokenizer
-sys.argv = [module] + argv
+sys.argv = [path] + argv
 mod.main()
 PYEOF
   BENCH="$OUT/run_bench.py"
