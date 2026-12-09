@@ -73,7 +73,14 @@ class Tokenizer:
                 self.ranks.setdefault((m[:sep], m[sep + 1:]), i)
         self.bos_id = int(g.kv["tokenizer.ggml.bos_token_id"])
         self.eos_id = int(g.kv["tokenizer.ggml.eos_token_id"])
-        self.add_bos = bool(g.kv.get("tokenizer.ggml.add_bos_token", True))
+        # Always add BOS, whatever the GGUF flag says: llama.cpp does the same
+        # for every gemma4 vocabulary ("workaround for Gemma 4",
+        # llama-vocab.cpp / PR #21500), and the goldens (tokens.json, ppl)
+        # follow it. gemma-4-31B-it-qat-UD-Q4_K_XL carries add_bos_token =
+        # False in its GGUF and is the only Gemma that does; every other Gemma
+        # GGUF (Q8_0, 12B, UD-Q8_K_XL, the MTP drafters) already has True.
+        # Chat paths pass add_bos=False explicitly, so the BOS is not doubled.
+        self.add_bos = True
         special = [i for i, t in enumerate(self.types) if t in (CONTROL, USER_DEFINED, UNKNOWN)]
         special.sort(key=lambda i: -len(self.tokens[i]))
         self._special_re = re.compile("(" + "|".join(re.escape(self.tokens[i]) for i in special) + ")")
