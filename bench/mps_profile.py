@@ -60,12 +60,18 @@ def _attn_bytes(args, kw) -> int:
 
 
 def _norm_rope_bytes(args, kw) -> int:
-    """norm_rope(x, w, eps, cos, sin, pos, out=, slot=): x + weights + rope
-    tables, plus the written rows — one [T, H, D] slice when writing into a
-    KV cache slot, the whole `out` when it is a fresh tensor."""
+    """norm_rope(x, w, eps, cos, sin, pos, out=, slot=): x + weights + the
+    cos/sin row at pos, plus the written rows — one [T, H, D] slice when
+    writing into a KV cache slot, the whole `out` when it is a fresh tensor."""
     x, w = args[0], args[1]
-    out, slot = kw.get("out"), kw.get("slot")
-    n = _tbytes(x, w, kw.get("cos"), kw.get("sin"))
+    # the models pass cos/sin/out/slot positionally or by keyword: take both
+    cos = kw.get("cos", args[3] if len(args) > 3 else None)
+    out = kw.get("out", args[6] if len(args) > 6 else None)
+    slot = kw.get("slot", args[7] if len(args) > 7 else None)
+    # only the rope row at pos is read, not the whole table
+    n = _tbytes(x, w)
+    if cos is not None:
+        n += 2 * x.shape[0] * cos.shape[-1] * cos.element_size()
     if out is not None:
         if slot is not None:
             T, H, D = x.shape
@@ -106,9 +112,10 @@ def _wrap(mod_name: str, func_name: str, family, bytes_fn=None) -> None:
 
 
 def install_wrappers() -> None:
-    for fn in ("rms_norm", "add_norm", "res_norm", "norm_rope",
+    for fn in ("rms_norm", "add_norm", "res_norm",
                "gelu_mul", "silu_mul_gu", "sigmoid_gate"):
         _wrap("pynference.kernels", fn, fn)
+    _wrap("pynference.kernels", "norm_rope", "norm_rope", _norm_rope_bytes)
     _wrap("pynference.kernels", "attn_decode", "attn_decode", _attn_bytes)
     _wrap("pynference.mps.quant", "gemv_native", _gemv_family,
           lambda a, kw: a[1].numel() + a[2].numel() * a[2].element_size())
