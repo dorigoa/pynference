@@ -1,0 +1,9 @@
+/Volumes/Home/Alvise/pynference/pynference/mps/quant.py:248: UserWarning: The given NumPy array is not writable, and PyTorch does not support non-writable tensors. This means writing to this tensor will result in undefined behavior. You may want to copy the array to protect its data or make it writable before converting it to a tensor. This type of warning will be suppressed for the rest of this program. (Triggered internally at /Users/runner/work/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:214.)
+  return MLinear(qtype, torch.from_numpy(raw).to(device), n, k)
+  loaded 10/48 layers (0s)
+  loaded 20/48 layers (0s)
+  loaded 30/48 layers (0s)
+  loaded 40/48 layers (1s)
+7563 tokens, 8 chunks of 512
+[1]138.9701,[2]177.8866,[3]225.0541,[4]278.6658,[5]289.9109,[6]346.8456,[7]356.5009,[8]355.5272,
+Final estimate: PPL = 355.5272 +/- 41.49547  (2040 scored tokens, 13.2s)
