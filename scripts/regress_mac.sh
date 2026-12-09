@@ -6,11 +6,21 @@
 # in tests/golden/text/. Run it inside scripts/mac.sh (the file is not
 # executable on this checkout, hence /bin/bash), e.g.
 #   scripts/mac.sh '/bin/bash scripts/regress_mac.sh gemma4-12b'
-# Prints PASS or FAIL for C8 (compare_probs diff --strict) and for the
-# perplexity (within 1% of the reference, C8), exits 0 or 1. On a green run it
-# saves ours_baseline.json / ours_ppl.txt into the golden folder for the next
-# self-consistency check. gemma4-q4 and qwen35-q4 are wired for S44.
+#
+# Two references per model (contract C19):
+#   ref_*   the llama.cpp SYCL golden of the PC, on the same file (S40);
+#   metal_* llama.cpp Metal on this Mac, generated here ONLY when missing and
+#           then a fixed golden (regenerate by hand and on purpose, never to
+#           make a run pass). The Mac limits are the max of C8's and 1.5x what
+#           Metal itself shows over ref_*: compare_probs.py diff --strict
+#           --noise applies them (printing every limit), the perplexity one is
+#           applied here.
+# Prints PASS or FAIL, exits 0 or 1. On a green run it saves
+# ours_baseline.json / ours_ppl.txt into the golden folder. gemma4-q4 and
+# qwen35-q4 are wired for S44.
 #   usage: scripts/regress_mac.sh gemma4-12b|gemma4-q4|qwen35-q4
+# Environment: LLAMA_BIN (default /opt/homebrew/bin, the Homebrew Metal build),
+# REGRESS_MAC_PORT (port for the llama-server this script starts and stops).
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -28,8 +38,18 @@ if [ ! -f "$MODEL" ] || [ ! -f "$G/ref_probs.json" ] || [ ! -f "$G/ref_ppl.txt" 
   echo "FAIL: missing model or golden files"; exit 1
 fi
 TEXT=tests/golden/text/GPL-3
+LLAMA_BIN=${LLAMA_BIN:-/opt/homebrew/bin}
 OUT=$(mktemp -d /tmp/pynference-regress-mac-XXXX)
-trap 'rm -rf "$OUT"' EXIT
+SERVER_PID=
+
+# Stop only the llama-server this script started (never a process of anyone else).
+stop_server() {
+  [ -n "$SERVER_PID" ] || return 0
+  kill "$SERVER_PID" 2>/dev/null
+  wait "$SERVER_PID" 2>/dev/null
+  SERVER_PID=
+}
+trap 'stop_server; rm -rf "$OUT"' EXIT
 
 # bench/ scripts import the Gemma-only Tokenizer class; for the Qwen models the
 # GGUF-aware factory (pynference.tokenizer.load_tokenizer, as in cli/server) is
@@ -57,6 +77,71 @@ run_bench() {   # script path + args -> python [run_bench.py] script-path args..
   if [ -n "$BENCH" ]; then python "$BENCH" "$@"; else python "$@"; fi
 }
 
+free_port() {   # a TCP port of this Mac that nothing listens on (not 8000)
+  python - <<'PYEOF'
+import socket
+
+for port in range(8123, 8173):
+    s = socket.socket()
+    try:
+        s.bind(("127.0.0.1", port))
+        s.close()
+        print(port)
+        break
+    except OSError:
+        s.close()
+PYEOF
+}
+
+make_metal_reference() {   # the metal_* golden of C19, only if it is missing
+  local missing="" f
+  for f in metal_probs.json metal_ppl.txt metal_version.txt; do
+    [ -f "$G/$f" ] || missing="$missing $f"
+  done
+  if [ -z "$missing" ]; then
+    echo "== metal reference: $G has all three files, fixed golden (llama.cpp Metal)"
+    return 0
+  fi
+  echo "== metal reference: generating$missing with llama.cpp Metal ($LLAMA_BIN)"
+  if [ ! -x "$LLAMA_BIN/llama-server" ] || [ ! -x "$LLAMA_BIN/llama-perplexity" ]; then
+    echo "FAIL: no llama.cpp for Metal in $LLAMA_BIN (plan 1.2 point 6); missing:$missing"
+    return 1
+  fi
+  "$LLAMA_BIN/llama-server" --version > "$OUT/metal_version.txt" 2>&1 || {
+    echo "FAIL: llama-server --version"; return 1; }
+  local port=${REGRESS_MAC_PORT:-$(free_port)} i
+  if [ -z "$port" ]; then echo "FAIL: no free TCP port for llama-server"; return 1; fi
+  echo "== llama-server -m $MODEL -ngl 999 -c 4096 --host 127.0.0.1 --port $port"
+  "$LLAMA_BIN/llama-server" -m "$MODEL" -ngl 999 -c 4096 --host 127.0.0.1 --port "$port" \
+      > "$OUT/llama-server.log" 2>&1 &
+  SERVER_PID=$!
+  for i in $(seq 1 300); do   # the model has to load into the Metal backend
+    kill -0 "$SERVER_PID" 2>/dev/null || break
+    curl -sf -o /dev/null "http://127.0.0.1:$port/health" && break
+    sleep 1
+  done
+  if ! curl -sf -o /dev/null "http://127.0.0.1:$port/health"; then
+    echo "FAIL: llama-server is not answering (not enough memory? another model is running?)"
+    tail -n 20 "$OUT/llama-server.log"
+    return 1
+  fi
+  echo "== metal_probs.json: compare_probs fetch from the Metal server"
+  run_bench bench/compare_probs.py fetch --url "http://127.0.0.1:$port" -m "$MODEL" \
+      -o "$OUT/metal_probs.json" || { echo "FAIL: compare_probs fetch"; return 1; }
+  stop_server
+  echo "== metal_ppl.txt: llama-perplexity -c 512 -b 512 --chunks 8 -ngl 999"
+  "$LLAMA_BIN/llama-perplexity" -m "$MODEL" -f "$TEXT" -c 512 -b 512 --chunks 8 -ngl 999 \
+      > "$OUT/metal_ppl.log" 2>&1 || { echo "FAIL: llama-perplexity"; tail -n 20 "$OUT/metal_ppl.log"; return 1; }
+  grep -E "Final estimate" "$OUT/metal_ppl.log" | tail -n 1 > "$OUT/metal_ppl.txt"
+  if [ ! -s "$OUT/metal_ppl.txt" ]; then echo "FAIL: no PPL line in the llama-perplexity log"; return 1; fi
+  cat "$OUT/metal_ppl.txt"
+  cp "$OUT/metal_probs.json" "$OUT/metal_ppl.txt" "$OUT/metal_version.txt" "$G/" || return 1
+  echo "== saved $G/metal_probs.json, $G/metal_ppl.txt, $G/metal_version.txt (commit them)"
+  return 0
+}
+
+make_metal_reference || exit 1
+
 echo "== regress_mac $1: ours --ref (torch) $(date +%T)"
 run_bench bench/compare_probs.py ours --ref "$G/ref_probs.json" -m "$MODEL" \
     --decode torch -o "$OUT/ours_now.json"
@@ -71,26 +156,32 @@ echo "== ppl exit $rc ($(date +%T))"
 grep -E "Final estimate" "$OUT/ppl.log" | tail -n 1
 [ "$rc" -eq 0 ] || { echo "FAIL: ppl exited $rc"; exit 1; }
 
-echo "== regress_mac $1: C8 and perplexity vs the golden"
+echo "== regress_mac $1: C8 (C19, limits vs llama.cpp Metal) and perplexity vs the golden"
 python - "$G" "$OUT" <<'PYEOF'
-import json, re, subprocess, sys
+import re, subprocess, sys
 
 golden, out = sys.argv[1], sys.argv[2]
 
-# C8 (contract): greedy identity, near-tie and partial-KL limits, applied by
-# bench/compare_probs.py diff --strict itself (same thresholds as everywhere).
+# C8 on the Mac: bench/compare_probs.py applies the C19 limits itself (every
+# C8 limit or 1.5x llama.cpp Metal's own spread, printed line by line).
 r = subprocess.run([sys.executable, "bench/compare_probs.py", "diff",
-                    f"{golden}/ref_probs.json", f"{out}/ours_now.json", "--strict"],
+                    f"{golden}/ref_probs.json", f"{out}/ours_now.json",
+                    "--strict", "--noise", f"{golden}/metal_probs.json"],
                    capture_output=True, text=True)
 sys.stdout.write(r.stdout)
+sys.stderr.write(r.stderr)
 c8_ok = r.returncode == 0
 
 pp = re.compile(r"PPL = ([0-9.]+)")
 ref_ppl = float(pp.search(open(f"{golden}/ref_ppl.txt").read()).group(1))
 now_ppl = float(pp.search(open(f"{out}/ppl.log").read()).group(1))
+metal_ppl = float(pp.search(open(f"{golden}/metal_ppl.txt").read()).group(1))
 rel = abs(now_ppl - ref_ppl) / ref_ppl
-print(f"ppl: reference {ref_ppl:.4f}, ours {now_ppl:.4f}, rel diff {rel * 100:.3f}% (limit 1%)")
-ppl_ok = rel <= 1e-2
+noise = abs(metal_ppl - ref_ppl) / ref_ppl
+limit = max(1e-2, 1.5 * noise)     # C8's 1%, or 1.5x what Metal itself is off by
+print(f"ppl: golden {ref_ppl:.4f}, ours {now_ppl:.4f} (rel diff {rel * 100:.3f}%), "
+      f"llama.cpp Metal {metal_ppl:.4f} ({noise * 100:.3f}%); limit {limit * 100:.3f}%")
+ppl_ok = rel <= limit
 
 if c8_ok and ppl_ok:
     print("PASS")

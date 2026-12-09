@@ -12,6 +12,9 @@ the full softmax are recorded.
   torchrun --nproc_per_node=2 bench/compare_probs.py ours -m MODEL.gguf --ref results/ref_probs.json -o results/our_probs.json
   # comparison (--strict applies contract C8 and exits 1 on violation)
   python bench/compare_probs.py diff results/ref_probs.json results/our_probs.json [--strict]
+  # the same on a Mac (contract C19: the limits scale with llama.cpp Metal's own
+  # spread over the same golden; without --noise the C8 thresholds are unchanged)
+  python bench/compare_probs.py diff GOLDEN/ref_probs.json OURS.json --strict --noise GOLDEN/metal_probs.json
 """
 import argparse
 import json
@@ -113,6 +116,7 @@ def ours(args):
 
 
 NEAR_TIE, MAX_KL = 0.15, 1e-2   # contract C8 thresholds
+NOISE = 1.5                     # contract C19: Mac limits, relative to llama.cpp Metal's own spread
 
 
 def step_compare(r, o):
@@ -163,8 +167,58 @@ def strict_problems(ref, our):
     return problems
 
 
+def noise_problems(ref, our, metal):
+    """Violations of C8 on a Mac (contract C19), measured against llama.cpp Metal.
+
+    Every limit is the max of the C8 one and NOISE times what llama.cpp Metal
+    itself shows over the same golden: the KL limit grows with Metal's KL, a
+    greedy divergence is allowed on a near-tie or wherever Metal diverges at
+    the same step or earlier, and the number of identical prompts may drop to
+    Metal's own. Returns (problems, lines); every line prints the limit applied
+    to its number. `metal` is the metal_probs.json of the same model."""
+    problems, lines = [], []
+    if not len(ref) == len(our) == len(metal):
+        return ([f"prompt count differs: {len(ref)} in ref, {len(our)} in ours, {len(metal)} in metal"], lines)
+    identical, metal_identical = 0, 0
+    for r, o, m in zip(ref, our, metal):
+        if not r["name"] == o["name"] == m["name"]:
+            problems.append(f"prompt order differs: {r['name']} in ref, {o['name']} in ours, {m['name']} in metal")
+            continue
+        if not r["prompt"] == o["prompt"] == m["prompt"]:
+            problems.append(f"{r['name']}: prompt ids differ between ref, ours and metal")
+            continue
+        _, _, mean_kl, div = step_compare(r, o)
+        m_kl, m_div = step_compare(r, m)[2:]
+        kl_limit = max(MAX_KL, NOISE * m_kl)
+        lines.append(f"{r['name']:8s} mean partial KL {mean_kl:.2e}, limit {kl_limit:.2e} "
+                     f"(C8 {MAX_KL:g}, or {NOISE:g} x Metal's {m_kl:.2e})")
+        if div is None:
+            identical += 1
+        if m_div is None:
+            metal_identical += 1
+        if mean_kl > kl_limit:
+            problems.append(f"{r['name']}: mean partial KL {mean_kl:.2e} > {kl_limit:.2e}")
+        if div is None:
+            continue
+        if div[1] < NEAR_TIE:
+            lines.append(f"         diverges at step {div[0]}, reference gap {div[1]:.3f} < {NEAR_TIE}: near-tie")
+        elif m_div is not None and m_div[0] <= div[0]:
+            lines.append(f"         diverges at step {div[0]}, Metal too (at step {m_div[0]})")
+        else:
+            where = "Metal never diverges" if m_div is None else f"Metal diverges only at step {m_div[0]}"
+            problems.append(f"{r['name']}: greedy diverges at step {div[0]} but the reference gap is "
+                            f"{div[1]:.3f} >= {NEAR_TIE} and {where}")
+    need = min(len(ref) - 1 if len(ref) >= 4 else len(ref), metal_identical)
+    lines.append(f"greedy-identical prompts {identical}/{len(ref)}, limit {need} "
+                 f"(C8 minimum, or Metal's own {metal_identical})")
+    if identical < need:
+        problems.append(f"greedy-identical prompts: {identical}/{len(ref)}, {need} required")
+    return problems, lines
+
+
 def diff(args):
     ref, our = json.load(open(args.ref)), json.load(open(args.ours))
+    metal = json.load(open(args.noise)) if args.noise else None
     for r, o in zip(ref, our):
         assert r["prompt"] == o["prompt"], r["name"]
         same, max_dp, mean_kl, _ = step_compare(r, o)
@@ -173,13 +227,18 @@ def diff(args):
               f"mean partial KL {mean_kl:.2e}")
         print(f"   ref:  {r['text'][:100]!r}\n   ours: {o['text'][:100]!r}")
     if args.strict:
-        problems = strict_problems(ref, our)
+        if metal is None:
+            problems = strict_problems(ref, our)
+        else:
+            problems, lines = noise_problems(ref, our, metal)
+            for line in lines:
+                print(line)
         for p in problems:
             print(f"C8 FAIL: {p}")
         if problems:
             print("C8 strict: FAIL")
             sys.exit(1)
-        print("C8 strict: PASS")
+        print("C8 strict: PASS" if metal is None else "C8 strict (C19, limits vs llama.cpp Metal): PASS")
 
 
 def main():
@@ -199,6 +258,9 @@ def main():
     a.add_argument("ref")
     a.add_argument("ours")
     a.add_argument("--strict", action="store_true", help=f"apply contract C8 (near-tie {NEAR_TIE}, KL <= {MAX_KL}) and exit 1 on violation")
+    a.add_argument("--noise", metavar="METAL_PROBS", default=None,
+                   help="with --strict, apply contract C19: the limits become the max of the C8 ones and "
+                        f"{NOISE:g} x what llama.cpp Metal shows over the same golden (METAL_PROBS)")
     args = ap.parse_args()
     {"fetch": fetch, "ours": ours, "diff": diff}[args.cmd](args)
 
