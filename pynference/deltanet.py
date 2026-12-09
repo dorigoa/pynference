@@ -31,6 +31,11 @@ vectorized references on GPU: conv + SiLU one channel block at a time,
 then one program per value head holding the whole 128x128 state in
 registers. Both update `conv_state` and `state` in place, as the decode
 loop needs; callers pass copies when they also want the old values.
+
+On an MPS device the Triton kernels cannot run (no Triton on the Mac, C16):
+`prefill`, `decode`, `gates` and `norm_gated_decode` dispatch at the top to
+the MPS twins in `pynference/mps/deltanet.py` (C17, S44), which keep the same
+signatures and the same in-place state contract.
 """
 from __future__ import annotations
 
@@ -282,6 +287,10 @@ def decode(x_new, conv_state, w, g, beta, state, n_key_heads, qk_eps=1e-6):
     Returns the raw delta output [H_v, S] scaled by 1/sqrt(S): `norm_gated`
     with the `attn_gate` slice and `ssm_out` come later, in the model.
     """
+    if x_new.device.type == "mps":                      # C17: MPS twin
+        from .mps import deltanet as M
+        return M.decode(x_new, conv_state, w, g, beta, state, n_key_heads,
+                        qk_eps=qk_eps)
     C = x_new.shape[0]
     H_v, S, S2 = state.shape
     assert S == S2
@@ -312,6 +321,9 @@ def _delta_gates_k(AB, A_LOG, DT, G, BETA, H, BLOCK: tl.constexpr):
 
 def gates(ab, a_log, dt_bias):
     """(g, beta), each [H_v], replacing the torch chain the S21 decode used."""
+    if ab.device.type == "mps":                         # C17: MPS twin
+        from .mps import deltanet as M
+        return M.gates(ab, a_log, dt_bias)
     H = a_log.shape[0]
     g = torch.empty(H, dtype=torch.float32, device=ab.device)
     beta = torch.empty_like(g)
@@ -336,6 +348,9 @@ def _norm_gated_k(Y, Z, W, OUT, S, eps, stride_z, BLOCK_S: tl.constexpr):
 def norm_gated_decode(y, z, w_norm, eps, out=None):
     """`norm_gated` for one token: y/z [H_v, S] float32 (z rows may stride
     over a wider GEMV output), same result as the torch `norm_gated`."""
+    if y.device.type == "mps":                          # C17: MPS twin
+        from .mps import deltanet as M
+        return M.norm_gated_decode(y, z, w_norm, eps, out=out)
     H_v, S = y.shape
     out = torch.empty(H_v, S, dtype=torch.float32, device=y.device) if out is None else out
     _norm_gated_k[(H_v,)](y, z, w_norm, out, S, eps, z.stride(0),
@@ -457,6 +472,10 @@ def prefill(x, conv_state, w, g, beta, state, n_key_heads, qk_eps=1e-6):
     g/beta [T, H_v]. Returns the raw delta output [T, H_v, S] scaled by
     1/sqrt(S), same per-token semantics as `decode`.
     """
+    if x.device.type == "mps":                          # C17: MPS twin
+        from .mps import deltanet as M
+        return M.prefill(x, conv_state, w, g, beta, state, n_key_heads,
+                         qk_eps=qk_eps)
     T, C = x.shape
     H_v, S, S2 = state.shape
     assert S == S2
