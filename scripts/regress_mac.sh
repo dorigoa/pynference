@@ -178,9 +178,17 @@ now_ppl = float(pp.search(open(f"{out}/ppl.log").read()).group(1))
 metal_ppl = float(pp.search(open(f"{golden}/metal_ppl.txt").read()).group(1))
 rel = abs(now_ppl - ref_ppl) / ref_ppl
 noise = abs(metal_ppl - ref_ppl) / ref_ppl
-limit = max(1e-2, 1.5 * noise)     # C8's 1%, or 1.5x what Metal itself is off by
+# C19 limits (owner decision 2026-12-09): C8's 1%, 1.5x what Metal itself is
+# off by, and at least 5% when the golden perplexity is >= 100 (on the Gemmas
+# the GPL-3 perplexity is chaotic and one Metal sample cannot set the noise).
+terms = [("1% (C8)", 1e-2), (f"{1.5 * noise * 100:.3f}% (1.5x Metal noise)", 1.5 * noise)]
+if ref_ppl >= 100:
+    terms.append(("5% (C19, golden >= 100)", 5e-2))
+limit = max(v for _, v in terms)
+decided = next(name for name, v in terms if v == limit)
 print(f"ppl: golden {ref_ppl:.4f}, ours {now_ppl:.4f} (rel diff {rel * 100:.3f}%), "
-      f"llama.cpp Metal {metal_ppl:.4f} ({noise * 100:.3f}%); limit {limit * 100:.3f}%")
+      f"llama.cpp Metal {metal_ppl:.4f} ({noise * 100:.3f}%); limit {limit * 100:.3f}% "
+      f"decided by {decided}")
 ppl_ok = rel <= limit
 
 if c8_ok and ppl_ok:
