@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# job: S44-1
+# timeout: 60
+# scopo: il PC resta identico dopo S44 (codice condiviso): dispatch DeltaNet
+#   MPS (pynference/deltanet.py) e correzione BOS del tokenizer
+#   (pynference/tokenizer.py). tests/gpu, canaro di Gemma (C10) e
+#   regressione qwen35-27b. Modello di Appendice B / S42-1.
+set -uo pipefail
+echo "== start $(date +%T)"
+
+echo "== tests/gpu"
+GEMMA_VERIFY_LEVEL=short python -m pytest -q tests/gpu 2>&1 | tail -n 80
+echo "== tests/gpu exit ${PIPESTATUS[0]}"
+
+echo "== regress gemma4"
+scripts/regress.sh gemma4 2>&1 | grep -v -E "CCL_WARN|^W1" | tail -n 25
+echo "== regress gemma4 exit ${PIPESTATUS[0]}"
+
+echo "== regress qwen35-27b"
+scripts/regress.sh qwen35-27b 2>&1 | grep -v -E "CCL_WARN|^W1" | tail -n 25
+echo "== regress qwen35-27b exit ${PIPESTATUS[0]}"
+
+echo "== end $(date +%T)"
