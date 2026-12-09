@@ -38,6 +38,9 @@ def _rmsnorm_k(X, W, Y, N, stride_x, stride_y, eps, HAS_W: tl.constexpr, BLOCK: 
 
 def rms_norm(x: torch.Tensor, w: torch.Tensor | None, eps: float, out: torch.Tensor | None = None) -> torch.Tensor:
     """Row-wise RMSNorm over the last dim of a 2D tensor (float32 out)."""
+    if x.device.type == "mps":                       # C17: MPS twin
+        from .mps import kernels as M
+        return M.rms_norm(x, w, eps, out=out)
     M, N = x.shape
     out = torch.empty(M, N, dtype=torch.float32, device=x.device) if out is None else out
     _rmsnorm_k[(M,)](x, w if w is not None else x, out, N, x.stride(0), out.stride(0), eps,
@@ -65,6 +68,10 @@ def _add_norm_k(X, A, W1, S, W2, XO, HO, N, eps,
 
 def add_norm(x, a, w1, eps, scale=None, w2=None, x_out=None, h_out=None):
     """Residual update x + rmsnorm(a)*w1 (times scale), plus the next RMSNorm if w2 is given."""
+    if x.device.type == "mps":                       # C17: MPS twin
+        from .mps import kernels as M
+        return M.add_norm(x, a, w1, eps, scale=scale, w2=w2,
+                          x_out=x_out, h_out=h_out)
     M, N = x.shape
     x_out = torch.empty_like(x) if x_out is None else x_out
     if w2 is not None and h_out is None:
@@ -93,6 +100,9 @@ def _res_norm_k(X, A, W2, XO, HO, N, eps, BLOCK: tl.constexpr):
 
 def res_norm(x, a, w2, eps, x_out=None, h_out=None):
     """Residual update x + a, plus the next RMSNorm of the sum (S22 decode)."""
+    if x.device.type == "mps":                       # C17: MPS twin
+        from .mps import kernels as M
+        return M.res_norm(x, a, w2, eps, x_out=x_out, h_out=h_out)
     M, N = x.shape
     x_out = torch.empty_like(x) if x_out is None else x_out
     h_out = torch.empty_like(x) if h_out is None else h_out
@@ -136,6 +146,9 @@ def norm_rope(x, w, eps, cos=None, sin=None, pos=None, out=None, slot=None):
     """x [T, H, D] (strided view ok): per-head RMSNorm (weight w or none), NEOX RoPE on the
     first 2*cos.shape[1] dims at positions pos [T]. Writes to out [T, H, D], or into a KV
     cache out [H, S, D] at rows slot [T]."""
+    if x.device.type == "mps":                       # C17: MPS twin
+        from .mps import kernels as M
+        return M.norm_rope(x, w, eps, cos=cos, sin=sin, pos=pos, out=out, slot=slot)
     T, H, D = x.shape
     if out is None:
         out = torch.empty(T, H, D, dtype=torch.float32, device=x.device)
@@ -245,6 +258,9 @@ def _gelu_mul_k(GU, Y, F, BLOCK: tl.constexpr):
 
 def gelu_mul(gu: torch.Tensor, out: torch.Tensor | None = None) -> torch.Tensor:
     """gu [M, 2F] = [gate | up] -> gelu_tanh(gate) * up, [M, F]."""
+    if gu.device.type == "mps":                      # C17: MPS twin
+        from .mps import kernels as M
+        return M.gelu_mul(gu, out=out)
     M, F2 = gu.shape
     F = F2 // 2
     out = torch.empty(M, F, dtype=torch.float32, device=gu.device) if out is None else out
@@ -266,6 +282,9 @@ def _silu_mul_gu_k(GU, Y, F, BLOCK: tl.constexpr):
 def silu_mul_gu(gu: torch.Tensor, out: torch.Tensor | None = None) -> torch.Tensor:
     """gu [M, 2F] = [gate | up] merged rows (one GEMV) -> silu(gate) * up, [M, F]
     (S22 decode FFN; the prefill path keeps the separate gate/up GEMVs)."""
+    if gu.device.type == "mps":                      # C17: MPS twin
+        from .mps import kernels as M
+        return M.silu_mul_gu(gu, out=out)
     M, F2 = gu.shape
     F = F2 // 2
     out = torch.empty(M, F, dtype=torch.float32, device=gu.device) if out is None else out
@@ -293,6 +312,9 @@ def _sigmoid_gate_k(A, GU, Y, ND, D, BLOCK: tl.constexpr):
 def sigmoid_gate(a: torch.Tensor, gu: torch.Tensor, head_dim: int) -> torch.Tensor:
     """a [M, Hq*D] float32, gu [M, Hq*2*D] the raw attn_q projection; returns
     a * sigmoid(gate) (S22 decode; scale stays in `a` — q_norm_dec)."""
+    if a.device.type == "mps":                       # C17: MPS twin
+        from .mps import kernels as M
+        return M.sigmoid_gate(a, gu, head_dim)
     M, ND = a.shape
     out = torch.empty_like(a)
     _sigmoid_gate_k[(M, triton.cdiv(ND, 1024))](a, gu, out, ND, head_dim, BLOCK=1024, num_warps=4)
