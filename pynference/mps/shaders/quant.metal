@@ -157,13 +157,27 @@ kernel void q6_k_dequant(device const uchar* raw, device bfloat* out,
 
 // ---------------------------------------------------------------------------
 // GEMV M = 1: y[row] = sum_k W[row, k] * x[k], W the raw GGUF bytes, fp32
-// accumulation (3.4). One threadgroup of GROUP threads per output row; each
-// thread walks the row's GGUF blocks with stride GROUP, dequantizes on the
-// fly and accumulates in fp32; reduction with simd_sum (S40: no atomics on
-// this Mac, simd_sum works). The macro below expects the kernel parameters
-// named `lane`, `row` and `y`, and the accumulator `acc`.
+// accumulation (3.4). S46: one threadgroup of GROUP threads per output row;
+// each thread walks the row's 32-element *chunks* with stride GROUP -- a
+// GGUF block for Q4_0/Q4_1/Q8_0, a sub-block for Q4_K/Q5_K, a 32-element
+// segment for Q6_K -- so a K = 3840 Q4_K row keeps 120 threads busy instead
+// of 15. The quantized bytes load as words where the alignment allows (the
+// block layouts are not word-aligned for Q4_0/Q8_0/Q6_K: ushort there, uint
+// for Q4_1/Q4_K/Q5_K whose nibble arrays sit at 4-aligned offsets; raw and x
+// are 16-byte aligned, `gemv_native` enforces it, so x loads as float4 or
+// float2). The scales fold the dot product into one pass over x: e.g. a Q4_K
+// chunk contributes dsc * sum(q * x) - dmn * sum(x) instead of one fma per
+// element. Reduction with simd_sum (S40: no atomics on this Mac, simd_sum
+// works). The macro below expects the kernel parameters named `lane`, `row`
+// and `y`, and the accumulator `acc`.
 // GROUP must match `_GROUP` in pynference/mps/quant.py.
 #define GROUP 256
+
+// Signed byte i (little-endian) of the word u, as float (Q8_0).
+static inline float sbyte(uint u, uint i) {
+    int b = int((u >> (8 * i)) & 0xFF);
+    return float((b ^ 0x80) - 0x80);
+}
 
 #define GEMV_REDUCE(acc) \
     threadgroup float _part[GROUP / 32]; \
@@ -174,6 +188,11 @@ kernel void q6_k_dequant(device const uchar* raw, device bfloat* out,
     for (uint _i = 0; _i < GROUP / 32; ++_i) { _v += _part[_i]; } \
     if (lane == 0) { y[row] = _v; }
 
+// Q4_0 (block = chunk): byte k (k < 16) at offset 2 + k holds element k (low
+// nibble) and element k + 16 (high nibble); value = d * (q - 8), so the
+// chunk contributes d * (sum(q * x) - 8 * sum(x)). The 16 quantized bytes sit
+// at a 2-aligned offset: ushort loads, x as float2 pairs (2v, 2v+1) and
+// (2v+16, 2v+17).
 kernel void q4_0_gemv(device const uchar* raw, device const float* x,
                       device float* y, constant int& nblocks,
                       constant int& row_bytes, constant int& nrows,
@@ -182,17 +201,29 @@ kernel void q4_0_gemv(device const uchar* raw, device const float* x,
     if (int(row) >= nrows) { return; }
     device const uchar* w = raw + uint(row) * uint(row_bytes);
     float acc = 0.0f;
-    for (uint b = uint(lane); int(b) < nblocks; b += GROUP) {
-        device const uchar* blk = w + b * 18;
+    for (int b = int(lane); b < nblocks; b += GROUP) {
+        device const uchar* blk = w + uint(b) * 18;
         float d = h16(blk, 0);
-        for (uint j = 0; j < 32; ++j) {
-            uint q = blk[2 + (j & 15)];
-            acc += d * float(int((q >> ((j >> 4) * 4)) & 0xF) - 8) * x[b * 32 + j];
+        device const ushort* qs = (device const ushort*)(blk + 2);
+        device const float2* xf = (device const float2*)(x + uint(b) * 32);
+        float p = 0.0f, sx = 0.0f;
+        for (uint v = 0; v < 8; ++v) {
+            uint u = qs[v];                    // bytes 2v (low), 2v+1 (high)
+            float2 xlo = xf[v];                // elements 2v, 2v+1
+            float2 xhi = xf[v + 8];            // elements 2v+16, 2v+17
+            p += float(u & 0xF) * xlo.x
+               + float((u >> 4) & 0xF) * xhi.x
+               + float((u >> 8) & 0xF) * xlo.y
+               + float((u >> 12) & 0xF) * xhi.y;
+            sx += xlo.x + xlo.y + xhi.x + xhi.y;
         }
+        acc += d * (p - 8.0f * sx);
     }
     GEMV_REDUCE(acc)
 }
 
+// Q4_1 (block = chunk): byte k at offset 4 + k (4-aligned: uint loads),
+// elements k and k + 16; value = d * q + m -> d * sum(q * x) + m * sum(x).
 kernel void q4_1_gemv(device const uchar* raw, device const float* x,
                       device float* y, constant int& nblocks,
                       constant int& row_bytes, constant int& nrows,
@@ -201,18 +232,30 @@ kernel void q4_1_gemv(device const uchar* raw, device const float* x,
     if (int(row) >= nrows) { return; }
     device const uchar* w = raw + uint(row) * uint(row_bytes);
     float acc = 0.0f;
-    for (uint b = uint(lane); int(b) < nblocks; b += GROUP) {
-        device const uchar* blk = w + b * 20;
+    for (int b = int(lane); b < nblocks; b += GROUP) {
+        device const uchar* blk = w + uint(b) * 20;
         float d = h16(blk, 0);
         float m = h16(blk, 2);
-        for (uint j = 0; j < 32; ++j) {
-            uint q = blk[4 + (j & 15)];
-            acc += (d * float((q >> ((j >> 4) * 4)) & 0xF) + m) * x[b * 32 + j];
+        device const uint* qs = (device const uint*)(blk + 4);
+        device const float4* xv = (device const float4*)(x + uint(b) * 32);
+        float p = 0.0f, sx = 0.0f;
+        for (uint t = 0; t < 4; ++t) {
+            uint u = qs[t];                    // bytes 4t..4t+3
+            float4 xa = xv[t];                 // elements 4t..4t+3
+            float4 xb = xv[t + 4];             // elements 4t+16..4t+19
+            p += float(u & 0xF) * xa.x + float((u >> 8) & 0xF) * xa.y
+               + float((u >> 16) & 0xF) * xa.z + float((u >> 24) & 0xF) * xa.w
+               + float((u >> 4) & 0xF) * xb.x + float((u >> 12) & 0xF) * xb.y
+               + float((u >> 20) & 0xF) * xb.z + float((u >> 28) & 0xF) * xb.w;
+            sx += xa.x + xa.y + xa.z + xa.w + xb.x + xb.y + xb.z + xb.w;
         }
+        acc += d * p + m * sx;
     }
     GEMV_REDUCE(acc)
 }
 
+// Q8_0 (block = chunk): 32 int8 at offset 2 (2-aligned: ushort loads rebuilt
+// into words); value = d * q -> d * sum(q * x).
 kernel void q8_0_gemv(device const uchar* raw, device const float* x,
                       device float* y, constant int& nblocks,
                       constant int& row_bytes, constant int& nrows,
@@ -221,19 +264,32 @@ kernel void q8_0_gemv(device const uchar* raw, device const float* x,
     if (int(row) >= nrows) { return; }
     device const uchar* w = raw + uint(row) * uint(row_bytes);
     float acc = 0.0f;
-    for (uint b = uint(lane); int(b) < nblocks; b += GROUP) {
-        device const uchar* blk = w + b * 34;
+    for (int b = int(lane); b < nblocks; b += GROUP) {
+        device const uchar* blk = w + uint(b) * 34;
         float d = h16(blk, 0);
-        for (uint j = 0; j < 32; ++j) {
-            char q = *(device const char*)(blk + 2 + j);
-            acc += d * float(q) * x[b * 32 + j];
+        device const ushort* qs = (device const ushort*)(blk + 2);
+        device const float4* xv = (device const float4*)(x + uint(b) * 32);
+        float p = 0.0f;
+        for (uint t = 0; t < 4; ++t) {
+            uint u0 = uint(qs[2 * t]) | (uint(qs[2 * t + 1]) << 16);     // qbytes 4t..4t+3
+            uint u1 = uint(qs[2 * t + 8]) | (uint(qs[2 * t + 9]) << 16); // qbytes 16+4t..19
+            float4 xa = xv[t];                    // elements 4t..4t+3
+            float4 xb = xv[t + 4];                // elements 16+4t..19
+            p += sbyte(u0, 0) * xa.x + sbyte(u0, 1) * xa.y
+               + sbyte(u0, 2) * xa.z + sbyte(u0, 3) * xa.w
+               + sbyte(u1, 0) * xb.x + sbyte(u1, 1) * xb.y
+               + sbyte(u1, 2) * xb.z + sbyte(u1, 3) * xb.w;
         }
+        acc += d * p;
     }
     GEMV_REDUCE(acc)
 }
 
 // K types: same scale unpack as the dequant kernels above (see the comments
 // there); the element value is accumulated in fp32, not rounded to bf16.
+// Chunk = sub-block s of block b (chunk c = b * 8 + s), 32 elements at
+// c * 32; the nibble bytes of the sub-block are 32 contiguous bytes at a
+// 16-aligned offset (uint loads), x as float4.
 kernel void q4_k_gemv(device const uchar* raw, device const float* x,
                       device float* y, constant int& nblocks,
                       constant int& row_bytes, constant int& nrows,
@@ -241,30 +297,37 @@ kernel void q4_k_gemv(device const uchar* raw, device const float* x,
                       uint row [[threadgroup_position_in_grid]]) {
     if (int(row) >= nrows) { return; }
     device const uchar* w = raw + uint(row) * uint(row_bytes);
+    int nchunks = nblocks * 8;
     float acc = 0.0f;
-    for (uint b = uint(lane); int(b) < nblocks; b += GROUP) {
-        device const uchar* blk = w + b * 144;
+    for (int c = int(lane); c < nchunks; c += GROUP) {
+        device const uchar* blk = w + uint(c >> 3) * 144;
+        uint s = uint(c) & 7;
         float d = h16(blk, 0);
         float dm = h16(blk, 2);
         device const uchar* S = blk + 4;
-        device const uchar* qs = blk + 16;
-        for (uint s = 0; s < 8; ++s) {
-            float sc, mn;
-            if (s < 4) {
-                sc = float(S[s] & 0x3F);
-                mn = float(S[s + 4] & 0x3F);
-            } else {
-                sc = float((S[s + 4] & 0x0F) | ((S[s - 4] >> 2) & 0x30));
-                mn = float((S[s + 4] >> 4) | ((S[s] >> 2) & 0x30));
-            }
-            float dsc = d * sc;
-            float dmn = dm * mn;
-            device const uchar* q = qs + (s >> 1) * 32;
-            uint sh = (s & 1) * 4;
-            for (uint j = 0; j < 32; ++j) {
-                acc += (dsc * float((q[j] >> sh) & 0xF) - dmn) * x[b * 256 + s * 32 + j];
-            }
+        float sc, mn;
+        if (s < 4) {
+            sc = float(S[s] & 0x3F);
+            mn = float(S[s + 4] & 0x3F);
+        } else {
+            sc = float((S[s + 4] & 0x0F) | ((S[s - 4] >> 2) & 0x30));
+            mn = float((S[s + 4] >> 4) | ((S[s] >> 2) & 0x30));
         }
+        device const uint* qs = (device const uint*)(blk + 16 + (s >> 1) * 32);
+        device const float4* xv = (device const float4*)(x + uint(c) * 32);
+        uint sh = (s & 1) * 4;
+        float dsc = d * sc, dmn = dm * mn;
+        float p = 0.0f, sx = 0.0f;
+        for (uint t = 0; t < 8; ++t) {
+            uint u = qs[t];
+            float4 x4 = xv[t];
+            p += float((u >> sh) & 0xF) * x4.x
+               + float((u >> (sh + 8)) & 0xF) * x4.y
+               + float((u >> (sh + 16)) & 0xF) * x4.z
+               + float((u >> (sh + 24)) & 0xF) * x4.w;
+            sx += x4.x + x4.y + x4.z + x4.w;
+        }
+        acc += dsc * p - dmn * sx;
     }
     GEMV_REDUCE(acc)
 }
@@ -276,37 +339,52 @@ kernel void q5_k_gemv(device const uchar* raw, device const float* x,
                       uint row [[threadgroup_position_in_grid]]) {
     if (int(row) >= nrows) { return; }
     device const uchar* w = raw + uint(row) * uint(row_bytes);
+    int nchunks = nblocks * 8;
     float acc = 0.0f;
-    for (uint b = uint(lane); int(b) < nblocks; b += GROUP) {
-        device const uchar* blk = w + b * 176;
+    for (int c = int(lane); c < nchunks; c += GROUP) {
+        device const uchar* blk = w + uint(c >> 3) * 176;
+        uint s = uint(c) & 7;
         float d = h16(blk, 0);
         float dm = h16(blk, 2);
         device const uchar* S = blk + 4;
-        device const uchar* qh = blk + 16;
-        device const uchar* qs = blk + 48;
-        for (uint s = 0; s < 8; ++s) {
-            float sc, mn;
-            if (s < 4) {
-                sc = float(S[s] & 0x3F);
-                mn = float(S[s + 4] & 0x3F);
-            } else {
-                sc = float((S[s + 4] & 0x0F) | ((S[s - 4] >> 2) & 0x30));
-                mn = float((S[s + 4] >> 4) | ((S[s] >> 2) & 0x30));
-            }
-            float dsc = d * sc;
-            float dmn = dm * mn;
-            device const uchar* q = qs + (s >> 1) * 32;
-            uint sh = (s & 1) * 4;
-            for (uint j = 0; j < 32; ++j) {
-                float lo = float((q[j] >> sh) & 0xF);
-                float hi = float((qh[j] >> s) & 1);
-                acc += (dsc * (lo + hi * 16.0) - dmn) * x[b * 256 + s * 32 + j];
-            }
+        float sc, mn;
+        if (s < 4) {
+            sc = float(S[s] & 0x3F);
+            mn = float(S[s + 4] & 0x3F);
+        } else {
+            sc = float((S[s + 4] & 0x0F) | ((S[s - 4] >> 2) & 0x30));
+            mn = float((S[s + 4] >> 4) | ((S[s] >> 2) & 0x30));
         }
+        device const uint* qh = (device const uint*)(blk + 16);   // 5th bit: bit s of byte j
+        device const uint* qs = (device const uint*)(blk + 48 + (s >> 1) * 32);
+        device const float4* xv = (device const float4*)(x + uint(c) * 32);
+        uint sh = (s & 1) * 4;
+        float dsc = d * sc, dmn = dm * mn;
+        float p = 0.0f, sx = 0.0f;
+        for (uint t = 0; t < 8; ++t) {
+            uint u = qs[t], uh = qh[t];
+            float4 x4 = xv[t];
+            p += float((u >> sh) & 0xF) * x4.x
+               + float((u >> (sh + 8)) & 0xF) * x4.y
+               + float((u >> (sh + 16)) & 0xF) * x4.z
+               + float((u >> (sh + 24)) & 0xF) * x4.w;
+            p += 16.0f * (float((uh >> s) & 1) * x4.x
+                        + float((uh >> (s + 8)) & 1) * x4.y
+                        + float((uh >> (s + 16)) & 1) * x4.z
+                        + float((uh >> (s + 24)) & 1) * x4.w);
+            sx += x4.x + x4.y + x4.z + x4.w;
+        }
+        acc += dsc * p - dmn * sx;
     }
     GEMV_REDUCE(acc)
 }
 
+// Q6_K (210-byte blocks are not word-aligned: ushort loads for the quantized
+// bytes): chunk = 32-element segment (hh, n3) of the block, chunk c = b * 8
+// + hh * 4 + n3; the segment's 32 ql bytes sit at hh * 64 + (n3 & 1) * 32 and
+// its 32 qh bytes at 128 + hh * 32, contiguous. Element j of the segment:
+// q = ((ql >> sh) & 0xF) + ((qh >> (2 * n3)) & 3) * 16 - 32; the first 16
+// elements use scale S[hh * 8 + n3 * 2], the last 16 the next one.
 kernel void q6_k_gemv(device const uchar* raw, device const float* x,
                       device float* y, constant int& nblocks,
                       constant int& row_bytes, constant int& nrows,
@@ -314,25 +392,37 @@ kernel void q6_k_gemv(device const uchar* raw, device const float* x,
                       uint row [[threadgroup_position_in_grid]]) {
     if (int(row) >= nrows) { return; }
     device const uchar* w = raw + uint(row) * uint(row_bytes);
+    int nchunks = nblocks * 8;
     float acc = 0.0f;
-    for (uint b = uint(lane); int(b) < nblocks; b += GROUP) {
-        device const uchar* blk = w + b * 210;
+    for (int c = int(lane); c < nchunks; c += GROUP) {
+        device const uchar* blk = w + uint(c >> 3) * 210;
+        uint hh = (uint(c) & 7) >> 2;
+        uint n3 = uint(c) & 3;
         float d = h16(blk, 208);
-        device const uchar* ql = blk;
-        device const uchar* qh = blk + 128;
         device const char* S = (device const char*)(blk + 192);
-        for (uint e = 0; e < 256; ++e) {
-            uint hh = e >> 7;
-            uint n3 = (e >> 5) & 3;
-            uint j = e & 31;
-            uchar lo_b = ql[hh * 64 + (n3 & 1) * 32 + j];
-            uchar hi_b = qh[hh * 32 + j];
-            float lo = float((lo_b >> ((n3 >> 1) * 4)) & 0xF);
-            float hi = float((hi_b >> (n3 * 2)) & 3);
-            float q = lo + hi * 16.0 - 32.0;
-            float sc = float(S[e >> 4]);
-            acc += d * sc * q * x[b * 256 + e];
+        float sc0 = float(S[hh * 8 + n3 * 2]);
+        float sc1 = float(S[hh * 8 + n3 * 2 + 1]);
+        device const ushort* ql = (device const ushort*)(blk + hh * 64 + (n3 & 1) * 32);
+        device const ushort* qh = (device const ushort*)(blk + 128 + hh * 32);
+        device const float2* xf = (device const float2*)(x + uint(c) * 32);
+        uint sh = (n3 >> 1) * 4;
+        uint shh = n3 * 2;
+        float p0 = 0.0f, p1 = 0.0f;
+        for (uint t = 0; t < 8; ++t) {         // elements 2t, 2t+1 (scale sc0)
+            uint ul = ql[t], uh = qh[t];
+            float2 x2 = xf[t];
+            float q0 = float((ul & 0xFF) >> sh & 0xF) + float((uh & 0xFF) >> shh & 3) * 16.0 - 32.0;
+            float q1 = float((ul >> 8 & 0xFF) >> sh & 0xF) + float((uh >> 8 & 0xFF) >> shh & 3) * 16.0 - 32.0;
+            p0 += q0 * x2.x + q1 * x2.y;
         }
+        for (uint t = 8; t < 16; ++t) {        // elements 2t, 2t+1 (scale sc1)
+            uint ul = ql[t], uh = qh[t];
+            float2 x2 = xf[t];
+            float q0 = float((ul & 0xFF) >> sh & 0xF) + float((uh & 0xFF) >> shh & 3) * 16.0 - 32.0;
+            float q1 = float((ul >> 8 & 0xFF) >> sh & 0xF) + float((uh >> 8 & 0xFF) >> shh & 3) * 16.0 - 32.0;
+            p1 += q0 * x2.x + q1 * x2.y;
+        }
+        acc += d * (sc0 * p0 + sc1 * p1);
     }
     GEMV_REDUCE(acc)
 }

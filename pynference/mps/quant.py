@@ -70,9 +70,11 @@ def gemv_native(qtype: str, raw: torch.Tensor, x: torch.Tensor, y: torch.Tensor)
 
     Same signature as `quant.kernels.gemv_native`: `y = W @ x` with W the raw
     GGUF bytes, dequantized on the fly, fp32 accumulation (3.4). One
-    threadgroup of `_GROUP` threads per row of y, reduction with `simd_sum`.
-    All tensors must be contiguous (S40 "Valori": non-contiguous tensors are
-    read from the raw pointer).
+    threadgroup of `_GROUP` threads per row of y, one thread per 32-element
+    chunk of the row (S46), reduction with `simd_sum`. All tensors must be
+    contiguous (S40 "Valori": non-contiguous tensors are read from the raw
+    pointer) and 16-byte aligned (the S46 kernels load words and float4):
+    a misaligned `raw`/`x` is copied here.
     """
     if qtype not in _GEMV_KERNEL:
         raise NotImplementedError(f"no Metal GEMV for {qtype}")
@@ -95,6 +97,13 @@ def gemv_native(qtype: str, raw: torch.Tensor, x: torch.Tensor, y: torch.Tensor)
         raise ValueError(f"{qtype}: expected row_bytes {k // t.block * t.block_bytes}, got {rb}")
     if n == 0:
         return
+    # The S46 kernels load words (ushort/uint) and float4/float2 from raw and
+    # x; a misaligned base would fault, so copy here (never the case for the
+    # model weights: fresh torch allocations are page-aligned).
+    if raw.data_ptr() % 16:
+        raw = raw.clone()
+    if x.data_ptr() % 16:
+        x = x.clone()
     nblocks = k // t.block
     lib = metal.library("quant")
     getattr(lib, _GEMV_KERNEL[qtype])(raw, x, y, nblocks, rb, n,
