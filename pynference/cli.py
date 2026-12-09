@@ -205,10 +205,15 @@ def _chat(argv: list[str]) -> int:
     tok = load_tokenizer(g)
     log(f"[pynference] {g.kv.get('general.name')} ({g.arch}), {tp.world} GPU(s)")
     model = load_model(g, tp, max_ctx=args.ctx)
+    if backend.device_type() == "mps" and args.decode != "torch":
+        # S43 step 4: MPS has no graphs (M5) and no fused decode kernels yet
+        # (the Metal fused kernels arrive in S45); the torch path is the only
+        # one that runs, so graph/fused become torch with a one-line warning.
+        log(f"[pynference] --decode {args.decode} on MPS: no graphs or fused "
+            "decode kernels yet, using the torch path (fused arrives in S45)")
+        args.decode = "torch"
     model.fast_decode = args.decode != "torch"
     model.use_graph = args.decode == "graph" and backend.has_graphs(tp.device)
-    if args.decode == "graph" and not model.use_graph:
-        log("[pynference] --decode graph needs XPU; on MPS the decode runs fused (M5)")
     t = time.perf_counter()
     model.forward([tok.bos_id] * 8)       # warm-up: Triton compile/autotune, graph capture
     model.forward([tok.bos_id])
