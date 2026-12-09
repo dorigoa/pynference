@@ -698,6 +698,21 @@ C8 si misura **contro lo scarto di llama.cpp fra due backend**:
   perplexity in `scripts/regress_mac.sh`. Per ogni numero lo script stampa il
   limite applicato. Sul PC C8 non cambia.
 
+*C12 sul Mac, fra percorsi di decode* (decisione del proprietario,
+2026-12-09, dopo il blocco di S45). Nei confronti fra due percorsi di decode
+dello stesso modello sul Mac (`fused` contro `torch` in S45, ogni
+ottimizzazione di S46) la clausola per passo di C12 diventa: |Δlogit| ≤
+**5e-2** sulle top-10 e stesso token greedy, oppure quasi pareggio (< 5e-2),
+come in C12. La clausola per il testo intero non cambia, e nemmeno C12 per lo
+speculativo (S47). Ogni passo con |Δlogit| oltre 2e-2 va annotato nel
+report (modello, prompt, passo, valore, gap). Motivo: la cache KV è fp16 e i
+due percorsi la scrivono con kernel diversi; una differenza di 1 ulp in un
+valore della cache arriva a ~3e-2 sui logit. In S45 4 passi su 384 sono
+andati oltre 2e-2 (massimo 3,19e-2, greedy identico in 12 run su 12), con i
+kernel entro 7,5e-6 dai riferimenti fp64; sul PC il canaro `raw` ha mostrato
+fra un run e l'altro |dp| da 1,4e-2 a 4,0e-2 (S27, S28). 5e-2 è circa 1,5 ×
+il massimo misurato. Sul PC C12 non cambia.
+
 Numeri di S43 con questo criterio (bf16, 2026-12-09):
 
 | Misura | Valore | Limite / condizione |
@@ -1065,7 +1080,8 @@ pubbliche elencate in 3.3); `_decode_body` di `gemma4.py` e `qwen35.py`; i
 **Puoi modificare.** `pynference/kernels.py`, `pynference/deltanet.py`
 (dispatch in testa), `pynference/mps/**`, `pynference/models/gemma4.py`,
 `pynference/models/qwen35.py` (ramo MPS), `bench/decode_profile.py`
-(dispositivo), `tests/mps/**`.
+(dispositivo), `tests/mps/**`, `scripts/regress_mac.sh` (solo il secondo
+argomento del passo 3).
 
 **Passi.**
 
@@ -1078,6 +1094,18 @@ pubbliche elencate in 3.3); `_decode_body` di `gemma4.py` e `qwen35.py`; i
 3. `_decode_body` su MPS con `fast_decode` vero (`--decode fused`): C12 contro
    `--decode torch` su 32 passi dei prompt golden, per i tre modelli (prima il 12B);
    poi `regress_mac.sh` con `fused` (C8).
+   **Decisioni dell'owner del 2026-12-09, dopo il blocco:**
+   - C12 qui è quello del Mac fra percorsi di decode (3.6, C19): |Δlogit|
+     ≤ 5e-2 per passo con lo stesso greedy; i passi oltre 2e-2 nel report.
+   - `scripts/regress_mac.sh MODELLO [torch|fused]`: secondo argomento
+     facoltativo, `torch` se manca (S43/S44 e il baseline invariati), passato
+     a `compare_probs.py ours --decode`. Con `fused` lo script **non** copia
+     `ours_baseline.json`/`ours_ppl.txt` nei golden (restano quelli torch) e
+     stampa la modalità in testa. Commento in testa aggiornato. Nient'altro
+     cambia (soglie, golden, `metal_*`).
+   - Poi `regress_mac.sh gemma4-12b fused`, `gemma4-q4 fused` e
+     `qwen35-q4 fused` devono uscire 0; la replica in `scratch/` non serve
+     più. `regress_mac.sh gemma4-12b` (torch) deve restare PASS.
 4. Misura con `bench/decode_profile.py` sul Mac (un processo): ms/token
    `torch` e `fused`, per i tre modelli.
 5. Job S45-1: `tests/gpu` + C10.
@@ -1085,8 +1113,12 @@ pubbliche elencate in 3.3); `_decode_body` di `gemma4.py` e `qwen35.py`; i
 **Trappole.** Sul Mac il costo di ogni lancio pesa (S40): meno kernel per token
 conta più che su XPU, ma prima la correttezza. `norm_rope` scrive nella cache
 alla posizione `slot` (anello di Gemma): stessi indici del Triton.
+Il 5e-2 vale solo per il confronto fra percorsi di decode sul Mac: non
+estenderlo a C8, a C19 o allo speculativo. Un passo oltre 5e-2, o un greedy
+diverso senza quasi pareggio, è un difetto da cercare.
 
-**Fatto quando.** C12 e C8 verdi con `fused`; tempi annotati; job verde.
+**Fatto quando.** C12 (del Mac, C19) e C8 verdi con `fused`; tempi annotati;
+job verde.
 
 ### S46 — Velocità sul Mac ⛔
 
@@ -1112,7 +1144,8 @@ GEMV), S45 (tempi).
 2. Ottimizzazioni nell'ordine dei guadagni del profilo: GEMV (righe per
    threadgroup, letture vettoriali, più uscite per thread), fusioni che tolgono
    lanci, buffer statici per evitare allocazioni per token. Dopo ognuna: C12
-   contro il percorso torch e la misura.
+   (del Mac fra percorsi di decode, C19: 5e-2 per passo) contro il percorso
+   torch e la misura.
 3. Prefill: tempo su ~2000 token; se è dominato dalla dequant + matmul,
    prova la dequant in fp16 invece di bf16 (solo se C8 resta verde).
 4. Contesto lungo: decode a contesto ~8192, memoria massima; se supera
