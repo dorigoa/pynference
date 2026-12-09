@@ -983,13 +983,28 @@ pubbliche e riferimenti `conv_ops_ref`, `delta_ops_ref`, `norm_gated_ops_ref`:
 **Puoi modificare.** `pynference/deltanet.py` (dispatch in testa, C17),
 `pynference/models/qwen35.py` (ramo MPS), `pynference/mps/**`,
 `scripts/regress_mac.sh`, `tests/mps/**`, `tests/cpu/**`,
-`tests/golden/*/metal_*` (generati da `regress_mac.sh`, C19).
+`tests/golden/*/metal_*` (generati da `regress_mac.sh`, C19),
+`pynference/tokenizer.py` (solo `add_bos` della classe `Tokenizer`, passo 0).
 
 **Passi.**
 
 0. Gemma-4-31B Q4_0: `scripts/regress_mac.sh gemma4-q4` (C8), memoria dopo il
    caricamento rispetto ai 23,4 GiB; se non entra a `--ctx 8192`, il contesto
    più grande che entra, nel report.
+   **BOS di Gemma 4 (decisione dell'owner, 2026-12-09).** llama.cpp forza
+   `add_bos = true` per ogni vocabolario `gemma4`, qualunque sia
+   `tokenizer.ggml.add_bos_token` nel GGUF (`llama-vocab.cpp`, "workaround for
+   Gemma 4", PR #21500); i golden (`tokens.json`, `ref_ppl.txt`,
+   `metal_ppl.txt`) lo seguono. Il GGUF di gemma4-q4
+   (`gemma-4-31B-it-qat-UD-Q4_K_XL`) è l'unico Gemma con il flag a False:
+   - in `pynference/tokenizer.py`, classe `Tokenizer` (accetta solo
+     `gemma4`), `self.add_bos = True` sempre, con un commento che rimanda a
+     llama.cpp; nessun altro cambiamento (la classe BPE resta com'è);
+   - test CPU in `tests/cpu/`: `tok.encode` uguale a
+     `tests/golden/gemma4-q4/tokens.json` (BOS compreso), skip se il GGUF non
+     c'è; `tests/cpu` tutto verde;
+   - `bench/ppl.py` non si tocca: legge già `tok.add_bos`;
+   - poi `regress_mac.sh gemma4-q4` deve uscire 0.
 1. DeltaNet su MPS, **prima corretto**: `deltanet.prefill`/`decode`/`gates`/
    `norm_gated` su un tensore MPS chiamano le versioni MPS; la prima versione
    può essere il riferimento torch (`*_ops_ref`) eseguito su MPS. Test su MPS
@@ -1000,13 +1015,18 @@ pubbliche e riferimenti `conv_ops_ref`, `delta_ops_ref`, `norm_gated_ops_ref`:
 3. `forward` di Qwen su MPS; confronto per layer con la CPU (2 layer, uno
    ricorrente e uno di attenzione).
 4. `scripts/regress_mac.sh qwen35-q4`: C8 contro `tests/golden/qwen35-q4/`.
-5. Job S44-1 (`deltanet.py` è condiviso): `tests/gpu` + C10 +
+5. Job S44-1 (`deltanet.py` e `tokenizer.py` sono condivisi): `tests/gpu` + C10 +
    `regress.sh qwen35-27b`.
 
 **Trappole.** Lo stato DeltaNet è `[Hv, 128, 128]` fp32 per layer e si
 aggiorna sul posto: nessuna copia implicita (MPS può creare copie per tensori
 non contigui: `contiguous()` esplicito e scrittura nel tensore della cache).
 Qwen è un modello che ragiona: i prompt di C8 sono quelli del golden.
+Passo 0: non rigenerare i golden né il riferimento Metal per far passare la
+perplexity, e non aggiungere il BOS altrove (`ppl.py`, `regress_mac.sh`,
+testo con `<bos>`). Se con il BOS la perplexity resta oltre il limite di C19
+(sul chunk 0 lo scarto era 3,2%), fermati: è una domanda di soglia per
+l'owner, con i numeri per chunk nel report.
 
 **Fatto quando.** C8 PASS sul Mac (soglie di C19, riferimento Metal di ciascun modello generato
 e committato da `regress_mac.sh`) per Gemma-4-31B Q4_0 e Qwen Q4_0; job S44-1
