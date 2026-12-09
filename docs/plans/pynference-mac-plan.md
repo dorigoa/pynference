@@ -655,9 +655,54 @@ Le divisioni TP non servono su MPS (`world == 1`).
 
 **C19 — Correttezza sul Mac.** Per ogni modello del Mac: C8 contro il golden
 di llama.cpp sullo **stesso file** (S40), eseguito da
-`scripts/regress_mac.sh gemma4-12b|gemma4-q4|qwen35-q4` (S43, S44). Il decode veloce
+`scripts/regress_mac.sh gemma4-12b|gemma4-q4|qwen35-q4` (S43, S44), con le
+soglie relative al rumore di llama.cpp descritte qui sotto. Il decode veloce
 (S45) e lo speculativo (S47) si confrontano con il percorso torch dello stesso
 modello sul Mac con C12, e passano anche C19.
+
+*C8 sul Mac, relativo al rumore di llama.cpp* (decisione del proprietario,
+2026-12-09, dopo il blocco di S43). Sui file quantizzati del Mac le soglie
+fisse di C8 stanno sotto il rumore di llama.cpp stesso. Per Gemma-4-12B
+UD-Q4_K_XL, llama.cpp **Metal** sul Mac (Homebrew, build 12977, commit
+1579b0254) contro il golden llama.cpp **SYCL** del PC (stesso file, stessi
+prompt e testo) dà: perplexity +3,87%, prompt identici 1/4, KL code 3,95e-02
+e raw 2,93e-01, chat-en che diverge al passo 4 (gap 0,159). Sul Mac, quindi,
+C8 si misura **contro lo scarto di llama.cpp fra due backend**:
+
+- Riferimento in più per ogni modello del Mac, nella sua cartella dei golden:
+  `metal_probs.json` (`compare_probs.py fetch` da `llama-server` Metal con
+  `-ngl 999 -c 4096 --host 127.0.0.1` e una porta libera diversa da 8000),
+  `metal_ppl.txt` (`llama-perplexity -f tests/golden/text/GPL-3 -c 512 -b 512
+  --chunks 8 -ngl 999`) e `metal_version.txt` (`llama-server --version`).
+  Li genera `regress_mac.sh` sul Mac **solo se mancano**; da lì in poi sono
+  golden fissi, che si rigenerano solo a mano e di proposito. Nessun job sul PC.
+- Tokenizer identico (come C8).
+- Per ogni prompt: KL parziale media ≤ max(1e-2, 1,5 × KL di Metal).
+- Divergenza greedy ammessa se il gap del riferimento è < 0,15 (quasi
+  pareggio, come C8) **oppure** se anche Metal diverge allo stesso passo o
+  prima.
+- Prompt identici per 24 passi: almeno min(3, quelli di Metal) su 4.
+- Perplexity: |Δ| rispetto al golden ≤ max(1%, 1,5 × |Δ| di Metal).
+- Le soglie di C8 restano il minimo: dove llama.cpp Metal le rispetta,
+  valgono così come sono. Un nostro bug ci rende peggiori di llama.cpp, e
+  quindi viene ancora preso.
+- Implementazione: `bench/compare_probs.py diff --strict --noise METAL_PROBS`
+  (opzione nuova; senza `--noise` resta il C8 di sempre) e il controllo della
+  perplexity in `scripts/regress_mac.sh`. Per ogni numero lo script stampa il
+  limite applicato. Sul PC C8 non cambia.
+
+Numeri di S43 con questo criterio (bf16, 2026-12-09):
+
+| Misura | Valore | Limite / condizione |
+| --- | --- | --- |
+| chat-it, KL | 9,4e-07 | 1e-2 |
+| chat-en, KL | 2,9e-03 (22/22) | 1e-2 |
+| code, KL | 2,4e-02 | 5,9e-02; diverge al passo 4, quasi pareggio |
+| raw, KL | 0,290 | 0,44; diverge al passo 10 come Metal |
+| prompt identici | 2/4 | minimo 1 |
+| perplexity | +2,98% | 5,8% |
+
+Tutti i limiti sono rispettati.
 
 **C20 — Velocità sul Mac (obiettivi).** Misurati sul Mac Studio con
 `bench/decode_profile.py` (contesto ~60 token, `--ctx 8192`) e un prompt di
@@ -861,7 +906,8 @@ verde.
 **Una sessione per passo.**
 
 **Obiettivo.** Gemma-4-12B genera testo corretto sul Mac con il percorso torch
-(`--decode torch`) e passa C8 contro il suo golden.
+(`--decode torch`) e passa C8 contro il suo golden, con le soglie del Mac di
+C19 (relative al rumore di llama.cpp Metal).
 
 **Requisiti.** Job GPU: 0.
 
@@ -872,7 +918,9 @@ verde.
 **Puoi modificare.** `pynference/models/gemma4.py` (ramo MPS),
 `pynference/mps/**`, `pynference/cli.py`, `pynference/generate.py`,
 `bench/compare_probs.py`, `bench/ppl.py` (solo dispositivo e opzioni nuove),
-`scripts/regress_mac.sh` (nuovo), `tests/mps/**`.
+`scripts/regress_mac.sh` (nuovo), `tests/mps/**`,
+`tests/cpu/test_compare_probs_noise.py` (nuovo), `tests/golden/*/metal_*`
+(generati da `regress_mac.sh`, C19).
 
 **Passi.**
 
@@ -888,6 +936,15 @@ verde.
    `tests/golden/text/`.
    Stampa PASS/FAIL per C8 e salva `ours_baseline.json`/`ours_ppl.txt` del Mac
    nella cartella dei golden. Eseguilo (in `bg.sh`).
+   **Dopo la decisione del 2026-12-09 (C19):** `regress_mac.sh` genera, se
+   mancano, `metal_probs.json`/`metal_ppl.txt`/`metal_version.txt` con
+   llama.cpp Metal (Homebrew, `/opt/homebrew/bin`), e applica le soglie del
+   Mac di C19. Le soglie le applica `compare_probs.py diff --strict --noise`
+   (opzione nuova, test in `tests/cpu/` con file JSON piccoli e fatti a mano);
+   la perplexity la controlla lo script. Il `llama-server` di Metal lo avvia e
+   lo ferma lo script stesso, su una porta sua. I numeri di Metal e dei limiti
+   vanno nel report. Se la memoria non basta perché un altro modello occupa il
+   Mac, fermati e dillo: non chiudere processi che non hai avviato tu.
 4. CLI sul Mac: `scripts/mac.sh 'python -m pynference.cli chat -m FILE'`
    senza `torchrun`; `--decode graph` su MPS diventa `torch` (finché S45 non
    aggiunge `fused`) con un avviso di una riga. Prova non interattiva: due
@@ -896,12 +953,15 @@ verde.
 **Trappole.** llama.cpp quantizza le attivazioni (Q8_1, Q8_K) nelle sue GEMV
 quantizzate: piccole differenze dei logit sono attese. Il 12B ha 48 layer,
 larghezza 3840, 16 teste e KV 8 (1 nei layer globali, uno ogni sei): tutto
-viene dal GGUF, nessuna costante del 31B nel codice. Se C8 manca di poco (KL appena sopra
-1e-2 su un prompt), non allargare la soglia: fermati con i numeri (2.6). Il
+viene dal GGUF, nessuna costante del 31B nel codice. Le soglie sono quelle di
+C19 (max delle soglie di C8 e di 1,5 × lo scarto di Metal): non allargarle
+oltre, e non rigenerare `metal_*` per far passare un run. Se manca di poco,
+fermati con i numeri (2.6). Il
 percorso torch fa una GEMV per matrice e molti piccoli lanci: è lento, è
 previsto; la velocità è S45–S46.
 
-**Fatto quando.** C8 PASS sul Mac per Gemma-4-12B; chat da CLI funzionante.
+**Fatto quando.** C8 PASS sul Mac per Gemma-4-12B con le soglie di C19;
+riferimento Metal (`metal_*`) committato nei golden; chat da CLI funzionante.
 Poi il runner si ferma.
 
 ### S44 — Gemma-4-31B e Qwen3.8-27B Q4_0 sul Mac: DeltaNet su MPS, C8
@@ -909,7 +969,7 @@ Poi il runner si ferma.
 **Una sessione per passo.**
 
 **Obiettivo.** Gemma-4-31B Q4_0 e Qwen generano testo corretto sul Mac con il
-percorso torch e passano C8. Il 31B usa lo stesso codice del 12B: per lui basta
+percorso torch e passano C8 (soglie del Mac di C19). Il 31B usa lo stesso codice del 12B: per lui basta
 `regress_mac.sh gemma4-q4`.
 
 **Requisiti.** Job GPU: 1.
@@ -922,7 +982,8 @@ pubbliche e riferimenti `conv_ops_ref`, `delta_ops_ref`, `norm_gated_ops_ref`:
 
 **Puoi modificare.** `pynference/deltanet.py` (dispatch in testa, C17),
 `pynference/models/qwen35.py` (ramo MPS), `pynference/mps/**`,
-`scripts/regress_mac.sh`, `tests/mps/**`, `tests/cpu/**`.
+`scripts/regress_mac.sh`, `tests/mps/**`, `tests/cpu/**`,
+`tests/golden/*/metal_*` (generati da `regress_mac.sh`, C19).
 
 **Passi.**
 
@@ -947,7 +1008,8 @@ aggiorna sul posto: nessuna copia implicita (MPS può creare copie per tensori
 non contigui: `contiguous()` esplicito e scrittura nel tensore della cache).
 Qwen è un modello che ragiona: i prompt di C8 sono quelli del golden.
 
-**Fatto quando.** C8 PASS sul Mac per Gemma-4-31B Q4_0 e Qwen Q4_0; job S44-1
+**Fatto quando.** C8 PASS sul Mac (soglie di C19, riferimento Metal di ciascun modello generato
+e committato da `regress_mac.sh`) per Gemma-4-31B Q4_0 e Qwen Q4_0; job S44-1
 verde.
 
 ### S45 — Decode veloce sul Mac: kernel Metal fusi
