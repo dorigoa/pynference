@@ -1,0 +1,55 @@
+== start 23:51:00
+== tests/gpu
+...........................ss........................................... [ 26%]
+........................................................................ [ 52%]
+............................................s.........................ss [ 78%]
+s.........................................................               [100%]
+=============================== warnings summary ===============================
+tests/gpu/test_moe_layer.py::test_decode_swiglu_oai_vs_cpu_reference
+  /home/alvise/pynference/tests/gpu/test_moe_layer.py:87: RuntimeWarning: overflow encountered in exp
+    return g / (1.0 + np.exp(-alpha * g)) * (u + 1.0)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+268 passed, 7 skipped, 1 warning in 604.33s (0:10:04)
+== tests/gpu exit 0
+== regress gemma4
+== regress gemma4: ours --ref (graph) 00:01:07
+  loaded 50/60 layers (48s)
+  loaded 60/60 layers (63s)
+chat-it: '<|channel>thought\n*   Question: "Qual è la capitale d\'Italia?" (What is the capi'
+chat-en: '<|channel>thought\n*   Topic: The sea.\n    *   Format: Haiku (5-7-5'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Augustus Caesar became the first emperor. The empire expanded across three cont'
+== ours exit 0 (00:02:31)
+== regress gemma4: ppl 00:02:31
+== ppl exit 0 (00:03:03)
+Final estimate: PPL = 10064.7540 +/- 1475.01297  (2040 scored tokens, 14.3s)
+chat-it: max |dp| 2.32e-06 over top-10
+chat-en: max |dp| 3.78e-07 over top-10
+code: max |dp| 3.12e-06 over top-10
+raw: max |dp| 3.30e-04 over top-10
+ppl: baseline 10064.7540, now 10064.7540, rel diff 0.000%
+PASS
+PASS
+== regress gemma4 exit 0
+== regress qwen35-27b
+== regress qwen35-27b: ours --ref (fused) 00:03:03
+  loaded 60/64 layers (38s)
+  qwen35: load done in 40.8s
+chat-it: 'The user is asking in Italian: "What is the capital of Italy? Answer in one sent'
+chat-en: 'We need to respond to user: "Write a haiku about the sea." Simple. Need final on'
+code: '    if n <= 0:\n        return 0\n    elif n == 1:\n        return '
+raw: ' Octavian, the adopted son of Julius Caesar, was granted the title Augustus by t'
+== ours exit 0 (00:04:11)
+== regress qwen35-27b: ppl 00:04:11
+== ppl exit 0 (00:04:49)
+Final estimate: PPL = 1.0167 +/- 0.00624  (2040 scored tokens, 19.5s)
+chat-it: max |dp| 2.28e-05 over top-10
+chat-en: max |dp| 4.90e-05 over top-10
+code: max |dp| 3.91e-06 over top-10
+raw: max |dp| 1.62e-05 over top-10
+ppl: baseline 1.0167, now 1.0167, rel diff 0.000%
+PASS
+PASS
+== regress qwen35-27b exit 0
+== end 00:04:49
