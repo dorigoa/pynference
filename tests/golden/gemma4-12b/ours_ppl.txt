@@ -6,4 +6,4 @@
   loaded 40/48 layers (1s)
 7563 tokens, 8 chunks of 512
 [1]138.9701,[2]177.8866,[3]225.0541,[4]278.6658,[5]289.9109,[6]346.8456,[7]356.5009,[8]355.5272,
-Final estimate: PPL = 355.5272 +/- 41.49547  (2040 scored tokens, 13.2s)
+Final estimate: PPL = 355.5272 +/- 41.49547  (2040 scored tokens, 12.6s)

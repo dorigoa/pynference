@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # C19/C8 regression on this Mac: pynference (torch decode path) against the
 # llama.cpp golden made on the SAME GGUF file (S40, tests/golden/<model>/).
-# The Mac twin of scripts/regress.sh: one process (no torchrun), --decode torch
-# (no fused/graph kernels on MPS until S45), perplexity on the GPL-3 text kept
-# in tests/golden/text/. Run it inside scripts/mac.sh (the file is not
-# executable on this checkout, hence /bin/bash), e.g.
+# The Mac twin of scripts/regress.sh: one process (no torchrun), decode path
+# torch by default, or fused (the Metal decode kernels, S45) as the optional
+# second argument, perplexity on the GPL-3 text kept in tests/golden/text/.
+# Run it inside scripts/mac.sh (the file is not executable on this checkout,
+# hence /bin/bash), e.g.
 #   scripts/mac.sh '/bin/bash scripts/regress_mac.sh gemma4-12b'
+#   scripts/mac.sh '/bin/bash scripts/regress_mac.sh gemma4-12b fused'
 #
 # Two references per model (contract C19):
 #   ref_*   the llama.cpp SYCL golden of the PC, on the same file (S40);
@@ -15,10 +17,11 @@
 #           Metal itself shows over ref_*: compare_probs.py diff --strict
 #           --noise applies them (printing every limit), the perplexity one is
 #           applied here.
-# Prints PASS or FAIL, exits 0 or 1. On a green run it saves
-# ours_baseline.json / ours_ppl.txt into the golden folder. gemma4-q4 and
+# Prints PASS or FAIL, exits 0 or 1. On a green torch run it saves
+# ours_baseline.json / ours_ppl.txt into the golden folder; a fused run only
+# feeds the checks (the torch golden stays). gemma4-q4 and
 # qwen35-q4 are wired for S44.
-#   usage: scripts/regress_mac.sh gemma4-12b|gemma4-q4|qwen35-q4
+#   usage: scripts/regress_mac.sh gemma4-12b|gemma4-q4|qwen35-q4 [torch|fused]
 # Environment: LLAMA_BIN (default /opt/homebrew/bin, the Homebrew Metal build),
 # REGRESS_MAC_PORT (port for the llama-server this script starts and stops).
 set -uo pipefail
@@ -32,8 +35,16 @@ case "${1:-}" in
               G=tests/golden/gemma4-q4 ;;
   qwen35-q4)  MODEL=/Volumes/Home/Alvise/gguf/Qwen3.8-27B-Q4_0.gguf
               G=tests/golden/qwen35-q4 ;;
-  *) echo "usage: scripts/regress_mac.sh gemma4-12b|gemma4-q4|qwen35-q4"; exit 2 ;;
+  *) echo "usage: scripts/regress_mac.sh gemma4-12b|gemma4-q4|qwen35-q4 [torch|fused]"; exit 2 ;;
 esac
+# Decode path (S45): torch by default (S43/S44 behaviour, the golden baseline),
+# fused passes the Metal decode kernels to compare_probs.py ours.
+DECODE=${2:-torch}
+case "$DECODE" in
+  torch|fused) ;;
+  *) echo "usage: scripts/regress_mac.sh gemma4-12b|gemma4-q4|qwen35-q4 [torch|fused]"; exit 2 ;;
+esac
+echo "== regress_mac $1: decode mode $DECODE ($(date +%T))"
 if [ ! -f "$MODEL" ] || [ ! -f "$G/ref_probs.json" ] || [ ! -f "$G/ref_ppl.txt" ]; then
   echo "FAIL: missing model or golden files"; exit 1
 fi
@@ -145,9 +156,9 @@ make_metal_reference() {   # the metal_* golden of C19, only if it is missing
 
 make_metal_reference || exit 1
 
-echo "== regress_mac $1: ours --ref (torch) $(date +%T)"
+echo "== regress_mac $1: ours --ref ($DECODE) $(date +%T)"
 run_bench bench/compare_probs.py ours --ref "$G/ref_probs.json" -m "$MODEL" \
-    --decode torch -o "$OUT/ours_now.json"
+    --decode "$DECODE" -o "$OUT/ours_now.json"
 rc=$?
 echo "== ours exit $rc ($(date +%T))"
 [ "$rc" -eq 0 ] || { echo "FAIL: compare_probs ours exited $rc"; exit 1; }
@@ -206,9 +217,12 @@ PYEOF
 rc=$?
 [ "$rc" -eq 0 ] || exit 1
 
-# Green: keep today's numbers as the Mac baseline for the next run.
-cp "$OUT/ours_now.json" "$G/ours_baseline.json"
-cp "$OUT/ppl.log" "$G/ours_ppl.txt"
-echo "saved $G/ours_baseline.json and $G/ours_ppl.txt"
+# Green torch run: keep today's numbers as the Mac baseline for the next run.
+# A fused run does not touch the golden (the torch baseline stays, S45).
+if [ "$DECODE" = torch ]; then
+  cp "$OUT/ours_now.json" "$G/ours_baseline.json"
+  cp "$OUT/ppl.log" "$G/ours_ppl.txt"
+  echo "saved $G/ours_baseline.json and $G/ours_ppl.txt"
+fi
 echo "PASS"
 exit 0
