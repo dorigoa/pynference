@@ -54,7 +54,9 @@ def _i64(v, dev) -> torch.Tensor:
             _dummy_pos = torch.zeros(1, dtype=torch.int64, device=dev)
         return _dummy_pos
     if torch.is_tensor(v):
-        return v if v.dtype == torch.int64 else v.to(torch.int64)
+        if v.dtype == torch.int64 and v.device == dev:
+            return v
+        return v.to(device=dev, dtype=torch.int64)
     return torch.tensor([v], dtype=torch.int64, device=dev)
 
 
@@ -198,4 +200,49 @@ def sigmoid_gate(a: torch.Tensor, gu: torch.Tensor, head_dim: int) -> torch.Tens
     threads = _padded(M * ND, _GROUP)
     lib.sigmoid_gate(a, gu, out, M, ND, head_dim,
                      threads=threads, group_size=_GROUP)
+    return out
+
+
+# ---------------------------------------------------------------- decode attention
+#: threads per threadgroup of the attention kernels; must match TPA of
+#: shaders/attn.metal
+_TPA = 128
+
+#: max keys per split; must match MAXSP of shaders/attn.metal
+_MAXSP = 1024
+
+
+def attn_decode(q: torch.Tensor, k_cache: torch.Tensor, v_cache: torch.Tensor,
+                n_len, n_split: int, split: int, out: torch.Tensor | None = None,
+                ws=None, sinks: torch.Tensor | None = None) -> torch.Tensor:
+    """q [Hq, D]; caches [Hkv, S, D] float16; n_len int tensor [1] = number
+    of valid keys (slots 0..n-1). n_split * split must cover the largest n.
+    sinks [Hq] (or None): softmax sinks per query head, added to the
+    denominator only, as gpt-oss does (S16 map S3). Returns [Hq, D] float32 —
+    the MPS twin of `pynference.kernels.attn_decode` (split of the context +
+    combination, the partial softmax in fp32, shaders/attn.metal)."""
+    Hq, D = q.shape
+    Hkv, S, _ = k_cache.shape
+    dev = q.device
+    _f32(q, "q")
+    for name, t in (("k_cache", k_cache), ("v_cache", v_cache)):
+        if t.dtype != torch.float16:
+            raise ValueError(f"{name} must be float16 on MPS, got {t.dtype}")
+        if not (t.is_contiguous() and t.stride(-1) == 1):
+            raise ValueError(f"{name} must be contiguous")
+    if n_split > _MAXSP:
+        raise ValueError(f"attn_decode: n_split {n_split} > {_MAXSP} (shader MAXSP)")
+    if ws is None:
+        ws = (torch.empty(Hq * n_split, device=dev), torch.empty(Hq * n_split, device=dev),
+              torch.empty(Hq * n_split * D, device=dev))
+    pm, pl, po = ws
+    out = torch.empty(Hq, D, dtype=torch.float32, device=dev) if out is None else out
+    n_len = _i64(n_len, dev)
+    lib = metal.library("attn")
+    lib.attn_decode(q, k_cache, v_cache, n_len, pm, pl, po,
+                    S, D, Hq // Hkv, split, n_split,
+                    threads=Hq * n_split * _TPA, group_size=_TPA)
+    lib.attn_combine(pm, pl, po, sinks if sinks is not None else q, out,
+                     n_split, D, 1 if sinks is not None else 0,
+                     threads=Hq * _TPA, group_size=_TPA)
     return out

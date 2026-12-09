@@ -35,13 +35,13 @@ def test_tp_on_real_mps(monkeypatch):
     assert backend.device_type() == "mps"
 
 
-def test_gemma4_12b_first_expected_error(monkeypatch):
+def test_gemma4_12b_prefill_and_decode(monkeypatch):
     """S41: building the 12B on MPS reached the first expected error (`_check_q8`
     rejecting the Q4_K/Q5_K embedding). C18 (S42) added the Metal dequant, so the
-    model now builds; the first expected error moved further ahead to the fused
-    decode kernels (`kernels.py`, no MPS version yet): a single-token forward
-    raises the Triton stand-in's "Triton kernels need an XPU device". The prefill
-    path (torch matmul over the dequantized weights) already works."""
+    model now builds; S43 made the torch prefill path work; S45 (steps 1-2) gave
+    the fused decode kernels their MPS twins, so the single-token forward runs
+    too and returns finite logits. The paths still Triton-only (verify /
+    speculative, S47) are not exercised here."""
     _clean_env(monkeypatch)
     if not os.path.exists(GEMMA4_12B):
         pytest.skip(f"{GEMMA4_12B} not present")
@@ -53,8 +53,10 @@ def test_gemma4_12b_first_expected_error(monkeypatch):
     # Prefill (torch path over the MLinear weights) works on MPS.
     out = model.forward([1, 2, 3])
     assert out.shape == (model.cfg.n_vocab,)
-    # The first error is now the fused single-token decode path (Triton, no MPS).
-    with pytest.raises(RuntimeError, match="Triton kernels need an XPU device"):
-        model.forward([1])
+    # S45: the fused single-token decode runs on MPS (Metal twins of the
+    # norm/attn kernels through the C17 dispatch).
+    out1 = model.forward([1])
+    assert out1.shape == (model.cfg.n_vocab,)
+    assert torch.isfinite(out1).all()
     del model, g
     torch.mps.empty_cache()

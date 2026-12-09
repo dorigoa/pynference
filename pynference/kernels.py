@@ -390,6 +390,10 @@ def attn_decode(q: torch.Tensor, k_cache: torch.Tensor, v_cache: torch.Tensor, n
     """q [Hq, D]; caches [Hkv, S, D]; n_len int tensor [1] = number of valid keys (slots 0..n-1).
     n_split * split must cover the largest n. sinks [Hq] (or None): softmax sinks per query head,
     added to the denominator only, as gpt-oss does (S16 map S3). Returns [Hq, D] float32."""
+    if q.device.type == "mps":                       # C17: MPS twin
+        from .mps import kernels as M
+        return M.attn_decode(q, k_cache, v_cache, n_len, n_split, split,
+                             out=out, ws=ws, sinks=sinks)
     Hq, D = q.shape
     Hkv, S, _ = k_cache.shape
     dev = q.device

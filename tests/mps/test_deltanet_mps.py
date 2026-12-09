@@ -161,9 +161,11 @@ def test_norm_gated_decode_matches_cpu():
     got = deltanet.norm_gated_decode(y.to("mps"), z.to("mps"), w_norm.to("mps"), 1e-6)
     assert got.device.type == "mps"
     torch.testing.assert_close(got.cpu(), ref, rtol=1e-5, atol=1e-6)
-    # out= receives the result in place, like the Triton twin
-    out = torch.full((H_v, S), float("nan"))
+    # out= receives the result in place, like the Triton twin: the Metal
+    # kernel writes out, so out lives on the device (S45: the S44 torch twin
+    # copied into any device with copy_; the Triton contract is device out)
+    out = torch.full((H_v, S), float("nan"), device="mps")
     ret = deltanet.norm_gated_decode(y.to("mps"), z.to("mps"), w_norm.to("mps"),
                                      1e-6, out=out)
     assert ret.data_ptr() == out.data_ptr()
-    torch.testing.assert_close(out, ref, rtol=1e-5, atol=1e-6)
+    torch.testing.assert_close(out.cpu(), ref, rtol=1e-5, atol=1e-6)

@@ -81,6 +81,9 @@ def conv_prefill(x, conv_state, w, state_out=None):
 
 def conv_decode(x_new, conv_state, w):
     """One token through `conv_prefill` (T=1); x_new [C], y [C]."""
+    if x_new.device.type == "mps":                      # C17: MPS twin
+        from .mps import deltanet as M
+        return M.conv_decode(x_new, conv_state, w)
     y, new_state = conv_prefill(x_new.unsqueeze(0), conv_state, w)
     return y[0], new_state
 
@@ -377,6 +380,9 @@ def norm_sigmoid_decode(y, z, w_norm, eps, out=None):
     Flash-Next decode tail (norm, ssm_norm weight, plain sigmoid gate) fused
     into one kernel. CPU takes the twin torch chain, so the CPU tests need no
     Triton."""
+    if y.device.type == "mps":                          # C17: MPS twin
+        from .mps import deltanet as M
+        return M.norm_sigmoid_decode(y, z, w_norm, eps, out=out)
     H_v, S = y.shape
     if torch.device(y.device).type != "xpu":
         n = y * torch.rsqrt(y.pow(2).mean(-1, keepdim=True) + eps) * w_norm
