@@ -48,8 +48,10 @@ def main():
             chunk = [tok.bos_id] + chunk[1:]
         model.reset()
         logits = model.forward(chunk, chunk=n_ctx, all_logits=True)          # [n_ctx, n_vocab]
-        lp = torch.log_softmax(logits[first:n_ctx - 1].double(), dim=-1)
-        target = torch.tensor(tokens[i * n_ctx + first + 1:(i + 1) * n_ctx], device=lp.device)
+        # fp64 log-softmax; MPS has no float64 (S43 report): score on the CPU,
+        # the logits bits are the same wherever the reduction happens.
+        lp = torch.log_softmax(logits[first:n_ctx - 1].cpu().double(), dim=-1)
+        target = torch.tensor(tokens[i * n_ctx + first + 1:(i + 1) * n_ctx])
         v = -lp.gather(1, target[:, None])[:, 0]
         nll += v.sum().item()
         nll2 += (v * v).sum().item()

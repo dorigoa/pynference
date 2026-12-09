@@ -38,6 +38,17 @@ def prompts_ids(model_path):
     return tok, [(name, tok.encode(text)) for name, text in PROMPTS]
 
 
+def softmax64(logits):
+    """Full softmax in float64.
+
+    MPS has no float64 (S43 report): move to CPU first there; the result is
+    bit-identical on every device because the input bits are unchanged."""
+    import torch
+    if logits.device.type == "mps":
+        logits = logits.cpu()
+    return torch.softmax(logits.double(), dim=-1)
+
+
 def fetch(args):
     _, prompts = prompts_ids(args.model)
     out = []
@@ -84,7 +95,7 @@ def ours(args):
             logits = model.forward(ids)
         steps, gen = [], []
         for _ in range(N_PREDICT):
-            p = torch.softmax(logits.double(), dim=-1)
+            p = softmax64(logits)
             v, i = p.topk(N_PROBS)
             top = [{"id": int(t), "token": tok.tokens[int(t)], "p": float(pv)} for pv, t in zip(v, i)]
             nxt = top[0]["id"]
