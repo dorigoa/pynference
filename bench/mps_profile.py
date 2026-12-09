@@ -111,6 +111,41 @@ def _wrap(mod_name: str, func_name: str, family, bytes_fn=None) -> None:
     setattr(mod, func_name, wrapped)
 
 
+def _mlinear_family(args, kw) -> str:
+    """MLinear.__call__(self, x): M == 1 is the GEMV decode, M > 1 the
+    dequant-bf16 + torch matmul prefill path (C18)."""
+    self_, x = args[0], args[1]
+    return "mlinear[decode]" if x.numel() == self_.K else "mlinear[M>1]"
+
+
+def _mlinear_bytes(args, kw) -> int:
+    self_, x = args[0], args[1]
+    m = 1 if x.numel() == self_.K else x.numel() // self_.K
+    return self_.raw.numel() + x.numel() * x.element_size() + m * self_.N * 4
+
+
+def _wrap_mlinear_call() -> None:
+    """Wrap `MLinear.__call__` (a dunder: patched on the class). The nested
+    dequant/gemv calls stay wrapped too: `mlinear[M>1]` contains them."""
+    mod = importlib.import_module("pynference.mps.quant")
+    orig = mod.MLinear.__call__
+
+    def wrapped(self, x):
+        if not _ENABLED[0]:
+            return orig(self, x)
+        fam = _mlinear_family((self, x), {})
+        torch.mps.synchronize()
+        t0 = time.perf_counter()
+        r = orig(self, x)
+        torch.mps.synchronize()
+        _TIME[fam] += time.perf_counter() - t0
+        _COUNT[fam] += 1
+        _BYTES[fam] += _mlinear_bytes((self, x), {})
+        return r
+
+    mod.MLinear.__call__ = wrapped
+
+
 def install_wrappers() -> None:
     for fn in ("rms_norm", "add_norm", "res_norm",
                "gelu_mul", "silu_mul_gu", "sigmoid_gate"):
@@ -121,6 +156,7 @@ def install_wrappers() -> None:
           lambda a, kw: a[1].numel() + a[2].numel() * a[2].element_size())
     _wrap("pynference.mps.quant", "dequant_native", _dequant_family,
           lambda a, kw: a[1].numel())
+    _wrap_mlinear_call()
     for fn in ("decode", "gates", "norm_gated_decode"):
         _wrap("pynference.deltanet", fn, f"deltanet.{fn}")
 
@@ -136,6 +172,9 @@ def main():
                     help="grow the prompt to about this many tokens")
     ap.add_argument("--profile-steps", type=int, default=4,
                     help="decode steps of the wrapped profile run")
+    ap.add_argument("--profile-prefill", action="store_true",
+                    help="also wrap the prefill pass of run 2 (the M > 1 "
+                         "dequant+matmul shares of C18)")
     args = ap.parse_args()
     tp = TP()
     g = GGUFFile(args.model)
@@ -178,9 +217,22 @@ def main():
 
     # ---- run 2: profile, one synchronize around every kernel-family call ----
     model.reset()
-    model.forward(ids)          # prefill unwrapped: same kernels, same state
-    sync()
-    install_wrappers()
+    pre_wall = None
+    pre_stats = None
+    if args.profile_prefill:
+        install_wrappers()
+        _ENABLED[0] = True      # wrap this prefill too: same kernels, same state
+        t = time.perf_counter()
+        model.forward(ids)
+        sync()
+        pre_wall = time.perf_counter() - t
+        _ENABLED[0] = False
+        pre_stats = {k: (_TIME[k], _COUNT[k], _BYTES[k]) for k in _TIME}
+        _TIME.clear(); _COUNT.clear(); _BYTES.clear()
+    else:
+        model.forward(ids)      # prefill unwrapped: same kernels, same state
+        sync()
+        install_wrappers()
     _ENABLED[0] = True
     for _ in range(args.profile_steps):
         logits = model.forward([nxt])
@@ -188,6 +240,16 @@ def main():
     sync()
     _ENABLED[0] = False
     n = args.profile_steps
+    if tp.is_main and pre_stats is not None:
+        print(f"\n[prefill {args.mode}] {len(ids)} tokens, wrapped: kernel "
+              f"{sum(v[0] for v in pre_stats.values()) / pre_wall * 100:.0f}% "
+              f"of the {pre_wall * 1e3:.0f} ms prefill (syncs inflate it)",
+              flush=True)
+        print(f"{'family':22s} {'calls':>9s} {'ms':>8s} {'ms/token':>9s} "
+              f"{'MB':>9s} {'GB/s':>7s}", flush=True)
+        for fam, (t_us, cnt, b) in sorted(pre_stats.items(), key=lambda kv: -kv[1][0]):
+            print(f"{fam:22s} {cnt:9d} {t_us * 1e3:8.1f} {t_us / len(ids) * 1e3:9.3f} "
+                  f"{b / 2**20:9.1f} {b / 1e9 / t_us:7.1f}", flush=True)
     if tp.is_main:
         total = sum(_TIME.values())
         print(f"\n[profile {args.mode}] {n} wrapped decode steps at ctx "
