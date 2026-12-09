@@ -1,6 +1,10 @@
 """Where does a decode step spend its time? Wall time per token vs GPU kernel time.
 
   torchrun --nproc_per_node=2 bench/decode_profile.py -m MODEL.gguf [--steps 32]
+
+On the Mac (MPS) run it directly and use --decode mode torch|fused; the device
+kernel profile is XPU-only (this torch has no ProfilerActivity.MPS), so on MPS
+the wall time per token is the measured number.
 """
 import argparse
 import os
@@ -41,7 +45,7 @@ def main():
         rep = getattr(model, "memory_report", lambda: {})()
         parts = " ".join(f"{k}={v / 2**30:.2f}G" for k, v in rep.items())
         alloc = res = -1
-        if torch.device(tp.device).type == "xpu":
+        if torch.device(tp.device).type in ("xpu", "mps"):
             alloc = backend.memory(dev)["allocated"]
             res = backend.memory(dev)["reserved"]
         print(f"[r{tp.rank}] mem {tag}: {parts} "
@@ -55,21 +59,28 @@ def main():
             ids += tok.encode("The quick brown fox jumps over the lazy dog. ")
         ids = ids[:args.prompt_tokens]
     dev = tp.device
+
+    def sync():
+        """backend.synchronize is a no-op on MPS, but MPS is async (3.2)."""
+        backend.synchronize(dev)
+        if torch.device(dev).type == "mps":
+            torch.mps.synchronize()
+
     memline("loaded")
 
     def run(n):
         model.reset()
-        backend.synchronize(dev)
+        sync()
         t = time.perf_counter()
         logits = model.forward(ids)
-        backend.synchronize(dev)
+        sync()
         pre = (time.perf_counter() - t) / len(ids)
         nxt = int(logits.argmax())
         t = time.perf_counter()
         for _ in range(n):
             logits = model.forward([nxt])
             nxt = int(logits.argmax())
-        backend.synchronize(dev)
+        sync()
         return pre, (time.perf_counter() - t) / n
 
     run(4)                       # compile / autotune / capture
@@ -87,6 +98,13 @@ def main():
             print(f"store: hits {st['hits']} misses {st['misses']} "
                   f"copied {st['bytes'] / 2**30:.2f} GiB; resident {res}/{tot} slots", flush=True)
     if args.no_profile:
+        tp.close()
+        return
+    if torch.device(dev).type != "xpu":
+        if tp.is_main:
+            print("device kernel profile skipped: ProfilerActivity.XPU is XPU-only "
+                  "(no ProfilerActivity.MPS in this torch); wall time above is the metric",
+                  flush=True)
         tp.close()
         return
     with profile(activities=[ProfilerActivity.CPU, ProfilerActivity.XPU]) as prof:
