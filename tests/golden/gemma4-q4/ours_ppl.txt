@@ -1,11 +1,11 @@
-/Volumes/Home/Alvise/pynference/pynference/mps/quant.py:248: UserWarning: The given NumPy array is not writable, and PyTorch does not support non-writable tensors. This means writing to this tensor will result in undefined behavior. You may want to copy the array to protect its data or make it writable before converting it to a tensor. This type of warning will be suppressed for the rest of this program. (Triggered internally at /Users/runner/work/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:214.)
+/Volumes/Home/Alvise/pynference/pynference/mps/quant.py:317: UserWarning: The given NumPy array is not writable, and PyTorch does not support non-writable tensors. This means writing to this tensor will result in undefined behavior. You may want to copy the array to protect its data or make it writable before converting it to a tensor. This type of warning will be suppressed for the rest of this program. (Triggered internally at /Users/runner/work/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:214.)
   return MLinear(qtype, torch.from_numpy(raw).to(device), n, k)
   loaded 10/60 layers (2s)
   loaded 20/60 layers (3s)
-  loaded 30/60 layers (4s)
+  loaded 30/60 layers (5s)
   loaded 40/60 layers (6s)
-  loaded 50/60 layers (9s)
+  loaded 50/60 layers (10s)
   loaded 60/60 layers (12s)
 7563 tokens, 8 chunks of 512
 [1]578.4919,[2]533.9713,[3]563.8648,[4]784.1415,[5]641.1178,[6]549.1972,[7]552.0451,[8]587.4528,
-Final estimate: PPL = 587.4528 +/- 59.41733  (2040 scored tokens, 38.2s)
+Final estimate: PPL = 587.4528 +/- 59.41733  (2040 scored tokens, 36.5s)

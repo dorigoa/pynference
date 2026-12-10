@@ -145,3 +145,40 @@ tree (reports S29–S39): both MoE C8 gates and the two dense regressions are
 green in job S39-1, and the Gemma canary again in job S39-2, which also ran
 `pytest tests/gpu`: **268 passed, 7 skipped** (`GEMMA_VERIFY_LEVEL=short`; the
 suite was 142 before the speculative work).
+
+## On a Mac (Apple Silicon)
+
+The three models that fit in a Mac's GPU memory also run on the Mac, one
+process on MPS with Metal kernels (setup and commands: the README, "On a Mac
+(Apple Silicon)"). Measured on a Mac Studio M4 Max, 36 GB, where PyTorch MPS
+allows 23.4 GiB (`docs/plans/pynference/reports/S46.md` and `S47.md`,
+2026-12-10), with `bench/mps_profile.py`, `--decode fused`, `--ctx 8192`;
+llama.cpp is the Homebrew Metal build 1.1.1 (`llama-bench -r 3`) on the same
+files.
+
+| Model | File (on the Mac) | Size |
+|---|---|---|
+| Gemma-4-12B-it | `/Volumes/Home/gguf/gemma-4-12b-it-UD-Q4_K_XL.gguf` | 6.9 GiB |
+| Gemma-4-31B-it Q4 | `/Volumes/Home/Alvise/gguf/gemma-4-31B-it-qat-UD-Q4_K_XL.gguf` | 16.1 GiB |
+| Qwen3.8-27B Q4_0 | `/Volumes/Home/Alvise/gguf/Qwen3.8-27B-Q4_0.gguf` | 14.9 GiB |
+
+| Model | decode @ctx~60 | decode @ctx~8100 | prefill 2000 | peak memory (torch / driver) | llama.cpp Metal decode @~60 |
+|---|---|---|---|---|---|
+| Gemma-4-12B | **20.0 tok/s** (49.9 ms) | 18.2 tok/s (55.0 ms) | 354 tok/s | 7.4 / 8.8 GiB | 41.0 tok/s (pynference 0.49×) |
+| Gemma-4-31B Q4 | **13.3 tok/s** (75.2 ms) | 10.8 tok/s (92.8 ms) | 132 tok/s | 17.8 / 20.9 GiB | 19.6 tok/s (0.68×) |
+| Qwen3.8-27B Q4_0 | **17.4 tok/s** (57.6 ms) | 14.5 tok/s (69.2 ms) | 155 tok/s | 15.5 / 18.8 GiB | 21.0 tok/s (0.83×) |
+
+- Prefill is 0.74–0.81× of llama.cpp; unlike llama.cpp, the decode slows down
+  with the context (the attention reads the KV cache every step).
+- The 12B is furthest from llama.cpp: its Q4_K GEMV reads at ~86 GB/s, and many
+  small kernels are launch-bound (S46 profile).
+- Speculative decoding (`--spec ngram|mtp`) gives the identical text but is
+  not faster on the Mac (×0.81–×1.05 on the golden prompts, S47): verifying T
+  tokens costs almost T decode steps. `--spec auto` is `off` on MPS.
+- gpt-oss-120b and Qwen3.8-Flash-Next do not fit and are not supported on the
+  Mac.
+
+Verification on the Mac: `scripts/regress_mac.sh` (C8 against llama.cpp on the
+same file, with the limits of contract C19 relative to llama.cpp Metal's own
+spread) passes for all three models; `tests/mps` 110 passed, `tests/cpu` 1030
+passed / 125 skipped (2026-12-10, report S48).

@@ -19,17 +19,70 @@ the GPUs: see the next section.
 
 ## Running locally (without `remote.sh`)
 
-### Not on the Mac
+### On a Mac (Apple Silicon)
 
-The engine runs only on Intel GPUs through PyTorch XPU. There is no CPU or
-Apple GPU (MPS) path:
+The engine also runs on an Apple Silicon Mac, on its GPU through PyTorch MPS,
+in a single process. The device is chosen by `pynference/backend.py`: `xpu`
+when PyTorch XPU is there, otherwise `mps`. The kernels are Metal
+(`pynference/mps/`) instead of Triton. The PC runs (two GPUs, the large
+models) still go through `scripts/remote.sh`.
 
-- the device is always `xpu` (`pynference/parallel.py`);
-- the collectives use `xccl`;
-- the kernels are Triton for XPU.
+**Requirements (once)**
 
-PyTorch XPU has no macOS build. So on the Mac you edit the code and start runs
-with `scripts/remote.sh`; no environment variable changes this.
+- An Apple Silicon Mac with macOS. The reference Mac is a Mac Studio M4 Max
+  with 36 GB of unified memory, macOS 27; there PyTorch MPS lets the GPU use
+  up to 23.4 GiB (`torch.mps.recommended_max_memory()`), which decides which
+  models fit (see [docs/models.md](docs/models.md)).
+- Python 3.13. `scripts/setup_env_mac.sh` uses `~/miniforge3/bin/python3.13`;
+  to use another interpreter, set `PYI_PYTHON=/path/to/python3.13`.
+
+**Environment (once per checkout)**
+
+From the repository root:
+
+```bash
+scripts/setup_env_mac.sh
+```
+
+It creates `.venv` with PyTorch (MPS backend), `requirements.txt` and the
+`gguf` package from llama.cpp. The Mac `.venv` and the PC `.venv` never meet:
+`scripts/remote.sh` does not copy `.venv/`.
+
+**Running**
+
+Run every command through `scripts/mac.sh`, which enters the venv and sets
+the Mac variables, and **without `torchrun`** (one process, one GPU):
+
+```bash
+scripts/mac.sh 'python -m pynference.cli chat -m /Volumes/Home/gguf/gemma-4-12b-it-UD-Q4_K_XL.gguf'
+scripts/mac.sh 'python -m pynference.server -m /Volumes/Home/gguf/gemma-4-12b-it-UD-Q4_K_XL.gguf --port 8090'
+scripts/mac.sh 'python -m pytest -q tests/mps'
+```
+
+- `--decode`: `fused` (Metal kernels) is the fast path; `torch` is the plain
+  PyTorch path, slower, used as the reference. MPS has no graphs, so the
+  default `graph` runs `fused` and says so in one log line.
+- `--spec ngram|mtp` works and gives the same text, but on the Mac it is not
+  faster (×0.81–×1.05 on the golden prompts): verifying T tokens costs almost
+  T decode steps there. Leave it `off` (the default; `--spec auto` picks `off`
+  on the Mac too).
+- The C8 regression against llama.cpp on the Mac is
+  `scripts/mac.sh '/bin/bash scripts/regress_mac.sh gemma4-12b|gemma4-q4|qwen35-q4 [torch|fused]'`.
+
+**Limits**
+
+- Only the models that fit in the GPU memory above: Gemma-4-12B, Gemma-4-31B
+  Q4 and Qwen3.8-27B Q4_0 on a 36 GB Mac. gpt-oss-120b and Qwen3.8-Flash-Next
+  do not fit and are not a goal on the Mac.
+- No graphs (`--decode graph` runs `fused`), one GPU only.
+
+**Variables**
+
+| Variable | When | Effect |
+| --- | --- | --- |
+| `PYI_DEVICE=mps` or `xpu` | tests, or to force the device | skips the automatic choice; an error if that device is missing |
+| `PYTORCH_ENABLE_MPS_FALLBACK=0` | always (set by `scripts/mac.sh`) | an operation with no MPS implementation is an error, never a silent trip through the CPU |
+| `PYI_PYTHON` | `scripts/setup_env_mac.sh` | the Python the venv is built from |
 
 ### On a Linux machine with Intel Arc GPUs
 

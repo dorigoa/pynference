@@ -445,6 +445,20 @@ def test_auto_on_qwen35_is_off_because_a_cycle_loses_the_device():
     assert len(notes) == 1 and "auto" in notes[0]
 
 
+def test_auto_on_mps_is_off_for_every_model(tmp_path):
+    """S47: on MPS no drafter was faster (x0.81-x1.05), so `auto` starts none there,
+    even for a Gemma with its head file beside it. Asked by name, they still run."""
+    import types
+    head = tmp_path / "mtp.gguf"
+    head.write_bytes(b"GGUF")
+    mps = types.SimpleNamespace(device=types.SimpleNamespace(type="mps"))
+    for model in (_Gemma(), _Qwen(), FakeModel()):
+        model.tp = mps
+        notes: list[str] = []
+        assert auto_spec_kind(model, str(head), notes.append) == "off"
+        assert len(notes) == 1 and "MPS" in notes[0]
+
+
 def test_auto_on_any_other_model_that_can_verify_is_ngram():
     """`FakeModel` has no `g` at all: an arch with no head of its own and a working
     `verify` is exactly the n-gram case, and costs no warning."""

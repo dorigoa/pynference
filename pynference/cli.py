@@ -68,8 +68,10 @@ def auto_spec_kind(model, draft_model=None, warn=lambda msg: None) -> str:
     are host values every rank of a tensor-parallel run reads the same way, so both
     ranks ask for the same drafter and walk the same loop.
 
-    Two measured facts bend the chain:
+    Three measured facts bend the chain:
 
+    - on MPS every model gets `off`: verifying T tokens there costs almost T decode
+      steps, and no drafter was faster on the golden prompts (S47, x0.81-x1.05);
     - `qwen35` gets `off` although `blk.{n_layer}` sits inside its own file: every
       speculative cycle of that model on the device loses the GPU (S36, decision C),
       so `auto` must not start one until that defect is fixed;
@@ -84,6 +86,11 @@ def auto_spec_kind(model, draft_model=None, warn=lambda msg: None) -> str:
     if getattr(model, "spec_max", 0) < 2:
         warn(f"--spec auto: this model reports spec_max={getattr(model, 'spec_max', 0)}, "
              f"so no drafter has a block to verify: continuing without speculation")
+        return "off"
+    device = getattr(getattr(getattr(model, "tp", None), "device", None), "type", None)
+    if device == "mps":
+        warn("--spec auto: on MPS a speculative cycle costs about as many decode steps "
+             "as it verifies, so no drafter pays (S47): continuing without speculation")
         return "off"
     arch = getattr(getattr(model, "g", None), "arch", None)
     if arch == "qwen35":
@@ -205,15 +212,12 @@ def _chat(argv: list[str]) -> int:
     tok = load_tokenizer(g)
     log(f"[pynference] {g.kv.get('general.name')} ({g.arch}), {tp.world} GPU(s)")
     model = load_model(g, tp, max_ctx=args.ctx)
-    if backend.device_type() == "mps" and args.decode != "torch":
-        # S43 step 4: MPS has no graphs (M5) and no fused decode kernels yet
-        # (the Metal fused kernels arrive in S45); the torch path is the only
-        # one that runs, so graph/fused become torch with a one-line warning.
-        log(f"[pynference] --decode {args.decode} on MPS: no graphs or fused "
-            "decode kernels yet, using the torch path (fused arrives in S45)")
-        args.decode = "torch"
     model.fast_decode = args.decode != "torch"
     model.use_graph = args.decode == "graph" and backend.has_graphs(tp.device)
+    if args.decode == "graph" and not model.use_graph:
+        # MPS has no graphs (M5); since S45 it has the Metal fused decode
+        # kernels, so graph runs fused there, as in the server and generate.
+        log("[pynference] --decode graph needs XPU; on MPS the decode runs fused (M5)")
     t = time.perf_counter()
     model.forward([tok.bos_id] * 8)       # warm-up: Triton compile/autotune, graph capture
     model.forward([tok.bos_id])
