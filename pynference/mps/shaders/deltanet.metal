@@ -158,6 +158,108 @@ kernel void delta_prefill(device const float* const Y,
     }
 }
 
+// S47 (C11/C17): the Metal twin of `_delta_verify_k` of pynference/deltanet.py
+// — `delta_prefill` for a speculative block, with the live state left alone:
+// ST [H_v, S, S] is read once at the start and never written; the state after
+// every token t goes to STN + t * stride_stn ([T, H_v, S, S], the caller's
+// static buffer), so `rollback` can commit the row the kept prefix ends on.
+// Everything else (layouts, register scheme, norms, decay) is `delta_prefill`.
+kernel void delta_verify(device const float* const Y,
+                         device const float* const G,
+                         device const float* const BETA,
+                         device const float* const ST,
+                         device float* const STN,
+                         device float* const OUT,
+                         constant int& T, constant int& H_K, constant int& S,
+                         constant int& NCH, constant float& eps,
+                         constant float& scale, constant int& stride_y,
+                         constant int& stride_g, constant int& stride_out,
+                         constant int& stride_stn,
+                         uint tid [[thread_position_in_threadgroup]],
+                         uint gid [[threadgroup_position_in_grid]]) {
+    int h = int(gid);
+    int j = int(tid % uint(S));
+    int cg = int(tid / uint(S));
+    int i0 = cg * CHUNK;
+
+    thread float reg[CHUNK];
+    device const float* st = ST + h * S * S;
+    for (int r = 0; r < CHUNK; ++r) {
+        int i = i0 + r;
+        reg[r] = (i < S) ? st[i * S + j] : 0.0f;
+    }
+
+    int km = h % H_K;
+    int q0 = km * S;
+    int k0 = (H_K + km) * S;
+    int v0 = (2 * H_K + h) * S;
+
+    threadgroup float tkg[MAXS], tgq[MAXS], tgv[MAXS];
+    threadgroup float pd[MAXTP], po[MAXTP];
+
+    for (int t = 0; t < T; ++t) {
+        device const float* yrow = Y + t * stride_y;
+        if (int(tid) < S) {                             // stage this token
+            int i = int(tid);
+            tkg[i] = yrow[k0 + i];
+            tgq[i] = yrow[q0 + i];
+            tgv[i] = yrow[v0 + i];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        // L2 norms of k and q, redundantly per thread (S values, cheap);
+        // every thread computes the same rk/rq from the same values.
+        float sk = 0.0f, sq = 0.0f;
+        for (int i = 0; i < S; ++i) {
+            sk += tkg[i] * tkg[i];
+            sq += tgq[i] * tgq[i];
+        }
+        float rk = rsqrt(sk + eps);
+        float rq = rsqrt(sq + eps);
+        float e = exp(G[t * stride_g + h]);
+        float beta = BETA[t * stride_g + h];
+        // decay, then the partial dot of my rows: pdot = sum_i (M*e)[i][j]*k[i]
+        float pdot = 0.0f;
+        for (int r = 0; r < CHUNK; ++r) {
+            int i = i0 + r;
+            if (i < S) {
+                float m = reg[r] * e;
+                reg[r] = m;
+                pdot += m * (tkg[i] * rk);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        pd[cg * S + j] = pdot;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float dot = 0.0f;
+        for (int c = 0; c < NCH; ++c) { dot += pd[c * S + j]; }
+        float delta = (tgv[j] - dot) * beta;
+        // rank-one update, then the partial output: pout = sum_i Mnew[i][j]*q[i]
+        float pout = 0.0f;
+        for (int r = 0; r < CHUNK; ++r) {
+            int i = i0 + r;
+            if (i < S) {
+                float m = reg[r] + (tkg[i] * rk) * delta;
+                reg[r] = m;
+                pout += m * (tgq[i] * rq);
+            }
+        }
+        // the state after this token, to the caller's buffer (never to ST)
+        device float* stn = STN + t * stride_stn + h * S * S;
+        for (int r = 0; r < CHUNK; ++r) {
+            int i = i0 + r;
+            if (i < S) { stn[i * S + j] = reg[r]; }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        po[cg * S + j] = pout;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (cg == 0) {
+            float o = 0.0f;
+            for (int c = 0; c < NCH; ++c) { o += po[c * S + j]; }
+            OUT[t * stride_out + h * S + j] = o * scale;
+        }
+    }
+}
+
 // ---------------------------------------------------------------- decode (S45)
 // The T == 1 twins the S44 decode ran through the prefill kernels: one token,
 // no t loop. Same layouts, same register scheme, same in-place contracts.

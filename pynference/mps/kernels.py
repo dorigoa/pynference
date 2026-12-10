@@ -60,6 +60,17 @@ def _i64(v, dev) -> torch.Tensor:
     return torch.tensor([v], dtype=torch.int64, device=dev)
 
 
+def _i32(v, dev) -> torch.Tensor:
+    """A 1-element int32 device tensor (the verify kernels read `pos0` and
+    `n_len` from memory, as the Triton ones do); ints and other dtypes are
+    converted, an int32 tensor on `dev` is passed through."""
+    if torch.is_tensor(v):
+        if v.dtype == torch.int32 and v.device == dev:
+            return v
+        return v.to(device=dev, dtype=torch.int32)
+    return torch.tensor([v], dtype=torch.int32, device=dev)
+
+
 def _group(threads: int) -> int:
     return min(_GROUP, max(32, threads))
 
@@ -246,3 +257,47 @@ def attn_decode(q: torch.Tensor, k_cache: torch.Tensor, v_cache: torch.Tensor,
                      n_split, D, 1 if sinks is not None else 0,
                      threads=Hq * _TPA, group_size=_TPA)
     return out
+
+
+def attn_verify(q: torch.Tensor, k_cache: torch.Tensor, v_cache: torch.Tensor,
+                k_new: torch.Tensor, v_new: torch.Tensor, key_pos: torch.Tensor,
+                pos0, n_len, window: int, n_split: int, split: int,
+                out: torch.Tensor | None = None, ws=None) -> torch.Tensor:
+    """Verify T tokens on MPS (S47, C11): the twin of
+    `pynference.kernels.attn_verify` (shaders/attn.metal `attn_verify`, and
+    `attn_combine` unchanged — its `hq * NSP + sp` indexing is the verify's
+    `pid * NSP + sp` over the T*Hq output rows).
+
+    q [T, Hq, D] float32 (row i at position `pos0`+i, scale folded in);
+    caches [Hkv, S, D] float16, read-only; k_new/v_new [T, Hkv, D] float16
+    the rows the write would put in the cache; key_pos [S] int32 from
+    `kv_key_pos`; pos0/n_len int tensors [1] (or ints). Returns [T, Hq, D]
+    float32."""
+    T, Hq, D = q.shape
+    Hkv, S, _ = k_cache.shape
+    dev = q.device
+    _f32(q, "q")
+    for name, t in (("k_cache", k_cache), ("v_cache", v_cache),
+                    ("k_new", k_new), ("v_new", v_new)):
+        if t.dtype != torch.float16:
+            raise ValueError(f"{name} must be float16 on MPS, got {t.dtype}")
+        if not (t.is_contiguous() and t.stride(-1) == 1):
+            raise ValueError(f"{name} must be contiguous")
+    if n_split > _MAXSP or split > _MAXSP:
+        raise ValueError(f"attn_verify: n_split/split above {_MAXSP} (shader MAXSP)")
+    if ws is None:
+        ws = (torch.empty(T * Hq * n_split, device=dev), torch.empty(T * Hq * n_split, device=dev),
+              torch.empty(T * Hq * n_split * D, device=dev))
+    pm, pl, po = ws
+    out = torch.empty(T * Hq, D, dtype=torch.float32, device=dev) if out is None else out
+    kp = key_pos if (key_pos.dtype == torch.int32 and key_pos.device == dev) \
+        else key_pos.to(device=dev, dtype=torch.int32)
+    pos0 = _i32(pos0, dev)
+    n_len = _i32(n_len, dev)
+    lib = metal.library("attn")
+    lib.attn_verify(q, k_cache, v_cache, k_new, v_new, kp, pos0, n_len, pm, pl, po,
+                    T, Hq, Hkv, S, D, Hq // Hkv, window, split, n_split,
+                    threads=T * Hq * n_split * _TPA, group_size=_TPA)
+    lib.attn_combine(pm, pl, po, q, out, n_split, D, 0,
+                     threads=T * Hq * _TPA, group_size=_TPA)
+    return out.view(T, Hq, D)

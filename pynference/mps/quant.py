@@ -279,7 +279,11 @@ class MStacked(QWeight):
         return torch.cat([p(x) for p in self.parts], dim=-1)
 
     def gemm(self, x: torch.Tensor) -> torch.Tensor:
-        return self(x)
+        """y = x @ W^T for 2 <= M <= 8 rows (C11: `verify`): each part runs
+        its own `gemm` — the fused M-row Metal GEMV of S47 for the dense
+        types — and the outputs are concatenated along N. Any other M falls
+        back to `__call__` per part, like `MLinear.gemm` does."""
+        return torch.cat([p.gemm(x) for p in self.parts], dim=-1)
 
     def dequant(self, out: torch.Tensor | None = None) -> torch.Tensor:
         w = torch.cat([p.dequant() for p in self.parts], dim=0)

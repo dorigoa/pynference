@@ -166,6 +166,43 @@ def conv_decode(x_new, conv_state, w):
     return y, st
 
 
+def verify(x, conv_state, w, g, beta, state, n_key_heads, qk_eps=1e-6,
+           states=None):
+    """`prefill` for a speculative chunk on MPS (S47, C11): the Metal twin of
+    `pynference.deltanet.verify`, same contract — `conv_state` and `state`
+    are **not** written (the conv runs on a scratch copy of the history that
+    is thrown away; `rollback` rebuilds it from the raw rows the model kept),
+    and the state after every token t goes to `states[t]`. Returns
+    `(out [T, H_v, S] x 1/sqrt(S), states)`.
+
+    `states` is allocated here when None; the model passes a static buffer
+    `[T, H_v, S, S]` float32 whose address must survive (C11)."""
+    T, C = x.shape
+    H_v, S, S2 = state.shape
+    assert S == S2
+    assert states is None or (states.shape[0] >= T and states.shape[1:] == (H_v, S, S))
+    if not (state.is_contiguous() and state.dtype == torch.float32):
+        raise ValueError(f"state must be contiguous float32, got "
+                         f"{state.dtype} contiguous={state.is_contiguous()}")
+    hist = conv_state.clone()               # the scratch the Triton verify uses
+    y = _conv_metal(x, hist, w)
+    if states is None:
+        states = torch.empty(T, H_v, S, S, dtype=torch.float32, device=x.device)
+    out = torch.empty((T, H_v, S), dtype=torch.float32, device=x.device)
+    nch = (S + _CHUNK - 1) // _CHUNK
+    tp = max(32, -(-nch * S // 32) * 32)          # a multiple of the SIMD width
+    assert S <= _MAX_S, f"delta_verify: S={S} > {_MAX_S} (shader MAXS)"
+    assert tp <= _MAX_TP, f"delta_verify: TP={tp} > {_MAX_TP} (shader MAXTP)"
+    g = g.contiguous().float()
+    beta = beta.contiguous().float()
+    lib = metal.library("deltanet")
+    lib.delta_verify(y, g, beta, state, states, out, T, n_key_heads, S, nch,
+                     qk_eps, S ** -0.5,
+                     y.stride(0), g.stride(0), out.stride(0), states.stride(0),
+                     threads=H_v * tp, group_size=tp)
+    return out, states
+
+
 def gates(ab, a_log, dt_bias):
     """`(g, beta)`, each `[H_v]`: `g = a_log * softplus(alpha + dt_bias)`,
     `beta = sigmoid(beta_raw)` — the Metal twin of `_delta_gates_k` (the

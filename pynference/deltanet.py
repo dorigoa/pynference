@@ -552,6 +552,10 @@ def verify(x, conv_state, w, g, beta, state, n_key_heads, qk_eps=1e-6,
     when None; the model passes a static buffer, whose address must survive a
     graph replay (C11). Returns `(out [T, H_v, S] x 1/sqrt(S), states)`.
     """
+    if x.device.type == "mps":                      # C17: MPS twin (S47)
+        from .mps import deltanet as M
+        return M.verify(x, conv_state, w, g, beta, state, n_key_heads,
+                        qk_eps=qk_eps, states=states)
     T, C = x.shape
     H_v, S, S2 = state.shape
     assert S == S2

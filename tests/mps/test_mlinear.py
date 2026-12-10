@@ -123,6 +123,13 @@ def test_mstacked_mixed_qtypes():
     print(f"MStacked M=1: rel {rel:.3e}")
     assert rel <= 1e-3
 
+    # gemm (S47 step 2, C11): the parts run the M-row Metal GEMV, the
+    # outputs are concatenated — same tolerance as `MLinear.gemm` at M = 4
+    x4 = torch.randn(4, k, device="mps")
+    rel4 = _rel(st.gemm(x4), x4.cpu() @ ref.T)
+    print(f"MStacked gemm M=4: rel {rel4:.3e}")
+    assert rel4 <= 1e-3
+
     idx = torch.tensor([0, n - 1, n, 2 * n - 1])          # spans both parts
     rd = st.rows_dequant(idx).cpu()
     assert not bool(((rd - ref[idx]).abs() > _ulp_bf16(ref[idx])).any())

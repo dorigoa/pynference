@@ -515,6 +515,10 @@ def attn_verify(q: torch.Tensor, k_cache: torch.Tensor, v_cache: torch.Tensor,
     read-only, k_new/v_new [T, Hkv, D] the rows that the write would put in the cache,
     key_pos [S] from `kv_key_pos`, pos0/n_len int32/int64 tensors [1] (position of row 0,
     number of slots to scan), window (0 = full attention). Returns [T, Hq, D] float32."""
+    if q.device.type == "mps":                       # C17: MPS twin (S47)
+        from .mps import kernels as M
+        return M.attn_verify(q, k_cache, v_cache, k_new, v_new, key_pos, pos0,
+                             n_len, window, n_split, split, out=out, ws=ws)
     T, Hq, D = q.shape
     Hkv, S, _ = k_cache.shape
     dev = q.device
