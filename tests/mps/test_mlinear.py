@@ -2,8 +2,8 @@
 fp32 CPU reference (`ref_dequant` via gguf-py), on synthetic blocks.
 
 - M == 1 (the Metal GEMV): relative error <= 1e-3, as in test_gemv.
-- M > 1 (`gemm`, dequant bf16 + torch matmul): bf16 rounding of the weights,
-  checked at 5e-2 (the fused M-row GEMV tightens this in S47).
+- M > 1 (`gemm`, the fused M-row Metal GEMV of S47): fp32 accumulation, so
+  the same 1e-3 as M == 1 (before S47 this was dequant bf16 + matmul at 5e-2).
 - `rows_dequant` within 1 bf16 ulp of the reference (as test_quant).
 - `rows(a, b)` zero-copy views and MStacked (mixed qtypes) against the same
   references.
@@ -71,13 +71,19 @@ def test_mlinear(qtype):
     print(f"{qtype} M=1: rel {rel1:.3e}")
     assert rel1 <= 1e-3
 
-    # M = 4: gemm (dequant bf16 + matmul), bf16 weight rounding
+    # M = 4: gemm (the fused M-row Metal GEMV of S47, fp32 accumulation)
     torch.manual_seed(2)
     x4 = torch.randn(4, k, device="mps")
     y4 = lin.gemm(x4)
     rel4 = _rel(y4, (ref @ x4.T.cpu()).T)          # [4, n] like y4
     print(f"{qtype} M=4: rel {rel4:.3e}")
-    assert rel4 <= 5e-2
+    assert rel4 <= 1e-3
+
+    # M = 1 and M = 9 go through `__call__` (GEMV / dequant bf16 + matmul)
+    assert _rel(lin.gemm(x1), (ref @ x1[0].cpu()).unsqueeze(0)) <= 1e-3
+    torch.manual_seed(3)
+    x9 = torch.randn(9, k, device="mps")
+    assert _rel(lin.gemm(x9), (ref @ x9.T.cpu()).T) <= 5e-2
 
     # rows_dequant: the embedding path, within 1 bf16 ulp
     idx = torch.tensor([0, 7, n - 1])

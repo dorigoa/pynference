@@ -8,6 +8,10 @@ up to 1024 rows of the first tensor of each pair (the kernel is row
 independent; the full-size shapes are timed in the step-3 bandwidth bench).
 Run with `-s` to print the per-shape table for the report.
 
+S47 step 1: the same checks for the M-row GEMV (`gemm_native`, 2 <= M <= 8,
+contract C18): same reference, same 1e-3 tolerance (fp32 accumulation), on
+synthetic blocks and on the real shapes.
+
 Skipped everywhere but the Mac (`pytest.mark.skipif` below).
 """
 from pathlib import Path
@@ -109,3 +113,61 @@ def test_real_shapes(real_shapes):
             zlib.crc32(f"{qtype}{n}{k}".encode())))
         rel = _gemv_check(raw, qtype, x)
         print(f"real {qtype} N={n} K={k} rows={r} ({Path(path).name}:{name}): rel {rel:.3e}")
+
+
+# ---------------------------------------------------------------------------
+# S47 step 1: the M-row GEMV (gemm_native, 2 <= M <= 8, contract C18).
+
+def _gemm_check(raw: np.ndarray, qtype: str, x: torch.Tensor, tol: float = 1e-3) -> float:
+    """Metal M-row GEMV of raw vs ref_dequant(W) @ x^T in fp32; rel error."""
+    x = x.to(torch.float32)
+    m = x.shape[0]
+    y_ref = (torch.from_numpy(ref_dequant(raw, qtype)) @ x.T).T     # [M, N] fp32 CPU
+    rt = torch.from_numpy(np.ascontiguousarray(raw)).to("mps")
+    y = torch.empty(m, raw.shape[0], dtype=torch.float32, device="mps")
+    mq.gemm_native(qtype, rt, x.to("mps"), y)
+    torch.mps.synchronize()
+    yc = y.cpu()
+    denom = max(y_ref.abs().max().item(), 1e-12)
+    rel = (yc - y_ref).abs().max().item() / denom
+    assert rel <= tol, f"{qtype} M={m}: relative error {rel:.3e} > {tol:g}"
+    return rel
+
+
+@pytest.mark.parametrize("qtype", SIX)
+@pytest.mark.parametrize("m", [2, 5, 8])
+def test_multirow_synthetic(qtype, m):
+    """Random blocks with controlled scales: relative error <= 1e-3."""
+    t = TYPES[qtype]
+    raw = _synthetic(qtype, rows=64, nblocks=16, seed=7)
+    k = 16 * t.block
+    x = torch.randn((m, k), generator=torch.Generator().manual_seed(7 + m))
+    rel = _gemm_check(raw, qtype, x)
+    print(f"synthetic {qtype} M={m}: rel {rel:.3e}")
+
+
+def test_multirow_real_shapes(real_shapes):
+    """Every (qtype, N, K) of the models at M = 4: <= 1024 rows, <= 1e-3."""
+    assert real_shapes, "no model file found on this Mac"
+    rows_max = 1024
+    for (qtype, n, k), (path, name) in sorted(real_shapes.items()):
+        g = GGUFFile(path)
+        r = min(n, rows_max)
+        raw = np.array(g.rows(name, 0, r))   # copy: the mmap must close
+        g.close()
+        x = torch.randn((4, k), generator=torch.Generator().manual_seed(
+            zlib.crc32(f"{qtype}{n}{k}m4".encode())))
+        rel = _gemm_check(raw, qtype, x)
+        print(f"real {qtype} N={n} K={k} rows={r} M=4 ({Path(path).name}:{name}): rel {rel:.3e}")
+
+
+def test_gemm_native_rejects_bad_m():
+    """gemm_native takes 2..8 rows; M = 1 and M = 9 are errors."""
+    raw = _synthetic("Q4_0", rows=4, nblocks=2, seed=1)
+    rt = torch.from_numpy(raw).to("mps")
+    k = 2 * TYPES["Q4_0"].block
+    for m in (1, 9):
+        x = torch.randn(m, k, device="mps")
+        y = torch.empty(m, 4, dtype=torch.float32, device="mps")
+        with pytest.raises(ValueError):
+            mq.gemm_native("Q4_0", rt, x, y)

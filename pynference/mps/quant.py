@@ -33,8 +33,14 @@ DENSE_TYPES = tuple(_DEQUANT_KERNEL)
 #: qtype -> shader kernel of the M = 1 GEMV (same block layouts)
 _GEMV_KERNEL = {q: f"{q.lower()}_gemv" for q in _DEQUANT_KERNEL}
 
+#: qtype -> shader kernel of the M-row GEMV (2 <= M <= 8, S47/C18)
+_GEMM_KERNEL = {q: f"{q.lower()}_gemv_m" for q in _DEQUANT_KERNEL}
+
 #: threads per output row of the GEMV; must match `GROUP` in shaders/quant.metal
 _GROUP = 256
+
+#: rows of the M-row GEMV (contract C18: 2 <= M <= 8, the speculative verify)
+_GEMM_MAX_M = 8
 
 
 def supported(qtype: str) -> bool:
@@ -110,6 +116,49 @@ def gemv_native(qtype: str, raw: torch.Tensor, x: torch.Tensor, y: torch.Tensor)
                                        threads=n * _GROUP, group_size=_GROUP)
 
 
+def gemm_native(qtype: str, raw: torch.Tensor, x: torch.Tensor, y: torch.Tensor) -> None:
+    """raw [N, row_bytes] uint8 GGUF, x [M, K] float32, y [M, N] float32, on
+    MPS, for 2 <= M <= 8 (contract C18: the speculative verify of C11).
+
+    `y = x @ W^T` with W the raw GGUF bytes dequantized on the fly, fp32
+    accumulation (3.4); the weights are read **once** for all M rows (S47),
+    where M separate `gemv_native` calls would read them M times. Same rules
+    as `gemv_native`: contiguous tensors, 16-byte aligned `raw`/`x` (a
+    misaligned one is copied here), K a whole number of GGUF blocks.
+    """
+    if qtype not in _GEMM_KERNEL:
+        raise NotImplementedError(f"no Metal M-row GEMV for {qtype}")
+    if raw.dtype != torch.uint8 or raw.dim() != 2:
+        raise ValueError(f"raw must be uint8 [N, row_bytes], got {raw.dtype} {tuple(raw.shape)}")
+    if not (raw.is_contiguous() and x.is_contiguous() and y.is_contiguous()):
+        raise ValueError("raw, x and y must be contiguous")
+    if x.dtype != torch.float32 or x.dim() != 2:
+        raise ValueError(f"x must be float32 [M, K], got {x.dtype} {tuple(x.shape)}")
+    if y.dtype != torch.float32:
+        raise ValueError(f"y must be float32, got {y.dtype}")
+    n, rb = raw.shape
+    m, k = x.shape
+    if not 2 <= m <= _GEMM_MAX_M:
+        raise ValueError(f"M-row GEMV takes 2..{_GEMM_MAX_M} rows, got M = {m}")
+    if tuple(y.shape) != (m, n):
+        raise ValueError(f"y must be [{m}, {n}], got {tuple(y.shape)}")
+    t = TYPES[qtype]
+    if k % t.block:
+        raise ValueError(f"{qtype}: k={k} is not a multiple of the block size {t.block}")
+    if rb != k // t.block * t.block_bytes:
+        raise ValueError(f"{qtype}: expected row_bytes {k // t.block * t.block_bytes}, got {rb}")
+    if n == 0:
+        return
+    if raw.data_ptr() % 16:
+        raw = raw.clone()
+    if x.data_ptr() % 16:
+        x = x.clone()
+    nblocks = k // t.block
+    lib = metal.library("quant")
+    getattr(lib, _GEMM_KERNEL[qtype])(raw, x, y, nblocks, rb, n, m,
+                                       threads=n * _GROUP, group_size=_GROUP)
+
+
 # ---------------------------------------------------------------------------
 # C18: dense weights on MPS. `MLinear` is the MPS twin of `quant.weight`'s
 # QWeights (same public interface, QWeight); `make_dense` is what the model
@@ -119,8 +168,8 @@ class MLinear(QWeight):
     """y = x @ W^T for W [N, K] in native GGUF bytes on MPS (contract C18).
 
     The six dense quantized types run this module's Metal kernels: GEMV for
-    M == 1, dequant to bf16 + torch matmul for M > 1 (the fused M-row GEMV
-    for 2 <= M <= 8 comes in S47). F16/BF16/F32 hold the raw float bytes and
+    M == 1, the fused M-row GEMV for 2 <= M <= 8 (`gemm`, S47), dequant to
+    bf16 + torch matmul for M > 8. F16/BF16/F32 hold the raw float bytes and
     run plain torch, like their XPU twins in `quant/weight.py`.
     """
 
@@ -171,9 +220,16 @@ class MLinear(QWeight):
         return F.linear(x2.to(torch.bfloat16), self._w().to(torch.bfloat16)).float()
 
     def gemm(self, x: torch.Tensor) -> torch.Tensor:
-        """y = x @ W^T for 2 <= M <= 8 rows (C11: verify uses it). The fused
-        M-row Metal GEMV comes in S47; until then the M > 1 path of
-        `__call__` (dequant bf16 + matmul)."""
+        """y = x @ W^T for 2 <= M <= 8 rows (C11: verify uses it). The dense
+        types run the fused M-row Metal GEMV (S47: the weights are read once
+        for all the rows, fp32 accumulation); the float types and any other
+        M fall back to `__call__`."""
+        x2 = x.reshape(-1, self.K)
+        m = x2.shape[0]
+        if self.qtype in DENSE_TYPES and 2 <= m <= _GEMM_MAX_M:
+            y = torch.empty(m, self.N, dtype=torch.float32, device=x.device)
+            gemm_native(self.qtype, self.raw, x2.float().contiguous(), y)
+            return y
         return self(x)
 
     def rows(self, a: int, b: int) -> "MLinear":

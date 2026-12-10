@@ -1,4 +1,5 @@
-// S42 (C17): dequantization and GEMV (M = 1) of the six dense GGUF types.
+// S42 (C17): dequantization and GEMV (M = 1) of the six dense GGUF types;
+// S47: the M-row GEMV (2 <= M <= 8, `*_gemv_m`) for the speculative verify.
 // Block layouts mirror gguf-py (pynference/quant/ref.py) and the _LAYOUT
 // table of pynference/quant/kernels.py; one thread per GGUF block writes the
 // block's elements. Scales are fp16 at even byte offsets (Q6_K's sub-scales
@@ -425,4 +426,276 @@ kernel void q6_k_gemv(device const uchar* raw, device const float* x,
         acc += d * (sc0 * p0 + sc1 * p1);
     }
     GEMV_REDUCE(acc)
+}
+
+// ---------------------------------------------------------------------------
+// GEMV with M rows (2 <= M <= 8, contract C18; the speculative verify of
+// C11): the same chunk decomposition as the M = 1 kernels above, but each
+// thread keeps M fp32 accumulators and reads the quantized bytes and the
+// scales ONCE per chunk for all M rows -- the weights are read one time
+// instead of M (x is read M times: small and cache-resident). y is [M,
+// nrows] row-major. `M` is a runtime parameter (the accumulators live in a
+// fixed-size local array); GROUP must match `_GROUP` in pynference/mps/quant.py.
+#define GEMM_REDUCE(acc, M) \
+    threadgroup float _part[8][GROUP / 32]; \
+    for (uint _m = 0; _m < uint(M); ++_m) { acc[_m] = simd_sum(acc[_m]); } \
+    if ((lane & 31) == 0) { \
+        for (uint _m = 0; _m < uint(M); ++_m) { _part[_m][lane >> 5] = acc[_m]; } \
+    } \
+    threadgroup_barrier(mem_flags::mem_threadgroup); \
+    if (lane < uint(M)) { \
+        float _v = 0.0f; \
+        for (uint _i = 0; _i < GROUP / 32; ++_i) { _v += _part[lane][_i]; } \
+        y[lane * uint(nrows) + row] = _v; \
+    }
+
+kernel void q4_0_gemv_m(device const uchar* raw, device const float* x,
+                        device float* y, constant int& nblocks,
+                        constant int& row_bytes, constant int& nrows,
+                        constant int& M,
+                        uint lane [[thread_index_in_threadgroup]],
+                        uint row [[threadgroup_position_in_grid]]) {
+    if (int(row) >= nrows) { return; }
+    device const uchar* w = raw + uint(row) * uint(row_bytes);
+    int K = nblocks * 32;
+    float acc[8];
+    for (uint m = 0; m < 8; ++m) { acc[m] = 0.0f; }
+    for (int b = int(lane); b < nblocks; b += GROUP) {
+        device const uchar* blk = w + uint(b) * 18;
+        float d = h16(blk, 0);
+        device const ushort* qs = (device const ushort*)(blk + 2);
+        for (uint m = 0; m < uint(M); ++m) {
+            device const float2* xf = (device const float2*)(x + uint(m) * uint(K) + uint(b) * 32);
+            float p = 0.0f, sx = 0.0f;
+            for (uint v = 0; v < 8; ++v) {
+                uint u = qs[v];
+                float2 xlo = xf[v];
+                float2 xhi = xf[v + 8];
+                p += float(u & 0xF) * xlo.x
+                   + float((u >> 4) & 0xF) * xhi.x
+                   + float((u >> 8) & 0xF) * xlo.y
+                   + float((u >> 12) & 0xF) * xhi.y;
+                sx += xlo.x + xlo.y + xhi.x + xhi.y;
+            }
+            acc[m] += d * (p - 8.0f * sx);
+        }
+    }
+    GEMM_REDUCE(acc, M)
+}
+
+kernel void q4_1_gemv_m(device const uchar* raw, device const float* x,
+                        device float* y, constant int& nblocks,
+                        constant int& row_bytes, constant int& nrows,
+                        constant int& M,
+                        uint lane [[thread_index_in_threadgroup]],
+                        uint row [[threadgroup_position_in_grid]]) {
+    if (int(row) >= nrows) { return; }
+    device const uchar* w = raw + uint(row) * uint(row_bytes);
+    int K = nblocks * 32;
+    float acc[8];
+    for (uint m = 0; m < 8; ++m) { acc[m] = 0.0f; }
+    for (int b = int(lane); b < nblocks; b += GROUP) {
+        device const uchar* blk = w + uint(b) * 20;
+        float d = h16(blk, 0);
+        float dm = h16(blk, 2);
+        device const uint* qs = (device const uint*)(blk + 4);
+        for (uint m = 0; m < uint(M); ++m) {
+            device const float4* xv = (device const float4*)(x + uint(m) * uint(K) + uint(b) * 32);
+            float p = 0.0f, sx = 0.0f;
+            for (uint t = 0; t < 4; ++t) {
+                uint u = qs[t];
+                float4 xa = xv[t];
+                float4 xb = xv[t + 4];
+                p += float(u & 0xF) * xa.x + float((u >> 8) & 0xF) * xa.y
+                   + float((u >> 16) & 0xF) * xa.z + float((u >> 24) & 0xF) * xa.w
+                   + float((u >> 4) & 0xF) * xb.x + float((u >> 12) & 0xF) * xb.y
+                   + float((u >> 20) & 0xF) * xb.z + float((u >> 28) & 0xF) * xb.w;
+                sx += xa.x + xa.y + xa.z + xa.w + xb.x + xb.y + xb.z + xb.w;
+            }
+            acc[m] += d * p + dm * sx;
+        }
+    }
+    GEMM_REDUCE(acc, M)
+}
+
+kernel void q8_0_gemv_m(device const uchar* raw, device const float* x,
+                        device float* y, constant int& nblocks,
+                        constant int& row_bytes, constant int& nrows,
+                        constant int& M,
+                        uint lane [[thread_index_in_threadgroup]],
+                        uint row [[threadgroup_position_in_grid]]) {
+    if (int(row) >= nrows) { return; }
+    device const uchar* w = raw + uint(row) * uint(row_bytes);
+    int K = nblocks * 32;
+    float acc[8];
+    for (uint m = 0; m < 8; ++m) { acc[m] = 0.0f; }
+    for (int b = int(lane); b < nblocks; b += GROUP) {
+        device const uchar* blk = w + uint(b) * 34;
+        float d = h16(blk, 0);
+        device const ushort* qs = (device const ushort*)(blk + 2);
+        for (uint m = 0; m < uint(M); ++m) {
+            device const float4* xv = (device const float4*)(x + uint(m) * uint(K) + uint(b) * 32);
+            float p = 0.0f;
+            for (uint t = 0; t < 4; ++t) {
+                uint u0 = uint(qs[2 * t]) | (uint(qs[2 * t + 1]) << 16);
+                uint u1 = uint(qs[2 * t + 8]) | (uint(qs[2 * t + 9]) << 16);
+                float4 xa = xv[t];
+                float4 xb = xv[t + 4];
+                p += sbyte(u0, 0) * xa.x + sbyte(u0, 1) * xa.y
+                   + sbyte(u0, 2) * xa.z + sbyte(u0, 3) * xa.w
+                   + sbyte(u1, 0) * xb.x + sbyte(u1, 1) * xb.y
+                   + sbyte(u1, 2) * xb.z + sbyte(u1, 3) * xb.w;
+            }
+            acc[m] += d * p;
+        }
+    }
+    GEMM_REDUCE(acc, M)
+}
+
+// K types and Q6_K: chunk = sub-block / segment as in the M = 1 kernels; the
+// scale factors are computed once per chunk and shared by the M rows.
+kernel void q4_k_gemv_m(device const uchar* raw, device const float* x,
+                        device float* y, constant int& nblocks,
+                        constant int& row_bytes, constant int& nrows,
+                        constant int& M,
+                        uint lane [[thread_index_in_threadgroup]],
+                        uint row [[threadgroup_position_in_grid]]) {
+    if (int(row) >= nrows) { return; }
+    device const uchar* w = raw + uint(row) * uint(row_bytes);
+    int K = nblocks * 256;
+    int nchunks = nblocks * 8;
+    float acc[8];
+    for (uint m = 0; m < 8; ++m) { acc[m] = 0.0f; }
+    for (int c = int(lane); c < nchunks; c += GROUP) {
+        device const uchar* blk = w + uint(c >> 3) * 144;
+        uint s = uint(c) & 7;
+        float d = h16(blk, 0);
+        float dm = h16(blk, 2);
+        device const uchar* S = blk + 4;
+        float sc, mn;
+        if (s < 4) {
+            sc = float(S[s] & 0x3F);
+            mn = float(S[s + 4] & 0x3F);
+        } else {
+            sc = float((S[s + 4] & 0x0F) | ((S[s - 4] >> 2) & 0x30));
+            mn = float((S[s + 4] >> 4) | ((S[s] >> 2) & 0x30));
+        }
+        device const uint* qs = (device const uint*)(blk + 16 + (s >> 1) * 32);
+        uint sh = (s & 1) * 4;
+        float dsc = d * sc, dmn = dm * mn;
+        for (uint m = 0; m < uint(M); ++m) {
+            device const float4* xv = (device const float4*)(x + uint(m) * uint(K) + uint(c) * 32);
+            float p = 0.0f, sx = 0.0f;
+            for (uint t = 0; t < 8; ++t) {
+                uint u = qs[t];
+                float4 x4 = xv[t];
+                p += float((u >> sh) & 0xF) * x4.x
+                   + float((u >> (sh + 8)) & 0xF) * x4.y
+                   + float((u >> (sh + 16)) & 0xF) * x4.z
+                   + float((u >> (sh + 24)) & 0xF) * x4.w;
+                sx += x4.x + x4.y + x4.z + x4.w;
+            }
+            acc[m] += dsc * p - dmn * sx;
+        }
+    }
+    GEMM_REDUCE(acc, M)
+}
+
+kernel void q5_k_gemv_m(device const uchar* raw, device const float* x,
+                        device float* y, constant int& nblocks,
+                        constant int& row_bytes, constant int& nrows,
+                        constant int& M,
+                        uint lane [[thread_index_in_threadgroup]],
+                        uint row [[threadgroup_position_in_grid]]) {
+    if (int(row) >= nrows) { return; }
+    device const uchar* w = raw + uint(row) * uint(row_bytes);
+    int K = nblocks * 256;
+    int nchunks = nblocks * 8;
+    float acc[8];
+    for (uint m = 0; m < 8; ++m) { acc[m] = 0.0f; }
+    for (int c = int(lane); c < nchunks; c += GROUP) {
+        device const uchar* blk = w + uint(c >> 3) * 176;
+        uint s = uint(c) & 7;
+        float d = h16(blk, 0);
+        float dm = h16(blk, 2);
+        device const uchar* S = blk + 4;
+        float sc, mn;
+        if (s < 4) {
+            sc = float(S[s] & 0x3F);
+            mn = float(S[s + 4] & 0x3F);
+        } else {
+            sc = float((S[s + 4] & 0x0F) | ((S[s - 4] >> 2) & 0x30));
+            mn = float((S[s + 4] >> 4) | ((S[s] >> 2) & 0x30));
+        }
+        device const uint* qh = (device const uint*)(blk + 16);
+        device const uint* qs = (device const uint*)(blk + 48 + (s >> 1) * 32);
+        uint sh = (s & 1) * 4;
+        float dsc = d * sc, dmn = dm * mn;
+        for (uint m = 0; m < uint(M); ++m) {
+            device const float4* xv = (device const float4*)(x + uint(m) * uint(K) + uint(c) * 32);
+            float p = 0.0f, sx = 0.0f;
+            for (uint t = 0; t < 8; ++t) {
+                uint u = qs[t], uh = qh[t];
+                float4 x4 = xv[t];
+                p += float((u >> sh) & 0xF) * x4.x
+                   + float((u >> (sh + 8)) & 0xF) * x4.y
+                   + float((u >> (sh + 16)) & 0xF) * x4.z
+                   + float((u >> (sh + 24)) & 0xF) * x4.w;
+                p += 16.0f * (float((uh >> s) & 1) * x4.x
+                            + float((uh >> (s + 8)) & 1) * x4.y
+                            + float((uh >> (s + 16)) & 1) * x4.z
+                            + float((uh >> (s + 24)) & 1) * x4.w);
+                sx += x4.x + x4.y + x4.z + x4.w;
+            }
+            acc[m] += dsc * p - dmn * sx;
+        }
+    }
+    GEMM_REDUCE(acc, M)
+}
+
+kernel void q6_k_gemv_m(device const uchar* raw, device const float* x,
+                        device float* y, constant int& nblocks,
+                        constant int& row_bytes, constant int& nrows,
+                        constant int& M,
+                        uint lane [[thread_index_in_threadgroup]],
+                        uint row [[threadgroup_position_in_grid]]) {
+    if (int(row) >= nrows) { return; }
+    device const uchar* w = raw + uint(row) * uint(row_bytes);
+    int K = nblocks * 256;
+    int nchunks = nblocks * 8;
+    float acc[8];
+    for (uint m = 0; m < 8; ++m) { acc[m] = 0.0f; }
+    for (int c = int(lane); c < nchunks; c += GROUP) {
+        device const uchar* blk = w + uint(c >> 3) * 210;
+        uint hh = (uint(c) & 7) >> 2;
+        uint n3 = uint(c) & 3;
+        float d = h16(blk, 208);
+        device const char* S = (device const char*)(blk + 192);
+        float sc0 = float(S[hh * 8 + n3 * 2]);
+        float sc1 = float(S[hh * 8 + n3 * 2 + 1]);
+        device const ushort* ql = (device const ushort*)(blk + hh * 64 + (n3 & 1) * 32);
+        device const ushort* qh = (device const ushort*)(blk + 128 + hh * 32);
+        uint sh = (n3 >> 1) * 4;
+        uint shh = n3 * 2;
+        for (uint m = 0; m < uint(M); ++m) {
+            device const float2* xf = (device const float2*)(x + uint(m) * uint(K) + uint(c) * 32);
+            float p0 = 0.0f, p1 = 0.0f;
+            for (uint t = 0; t < 8; ++t) {         // elements 2t, 2t+1 (scale sc0)
+                uint ul = ql[t], uh = qh[t];
+                float2 x2 = xf[t];
+                float q0 = float((ul & 0xFF) >> sh & 0xF) + float((uh & 0xFF) >> shh & 3) * 16.0 - 32.0;
+                float q1 = float((ul >> 8 & 0xFF) >> sh & 0xF) + float((uh >> 8 & 0xFF) >> shh & 3) * 16.0 - 32.0;
+                p0 += q0 * x2.x + q1 * x2.y;
+            }
+            for (uint t = 8; t < 16; ++t) {        // elements 2t, 2t+1 (scale sc1)
+                uint ul = ql[t], uh = qh[t];
+                float2 x2 = xf[t];
+                float q0 = float((ul & 0xFF) >> sh & 0xF) + float((uh & 0xFF) >> shh & 3) * 16.0 - 32.0;
+                float q1 = float((ul >> 8 & 0xFF) >> sh & 0xF) + float((uh >> 8 & 0xFF) >> shh & 3) * 16.0 - 32.0;
+                p1 += q0 * x2.x + q1 * x2.y;
+            }
+            acc[m] += d * (sc0 * p0 + sc1 * p1);
+        }
+    }
+    GEMM_REDUCE(acc, M)
 }
