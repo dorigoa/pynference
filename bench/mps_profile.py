@@ -195,6 +195,12 @@ def main():
         ids = ids[:args.prompt_tokens]
 
     # ---- run 1: measurement, no internal synchronize (the C20 number) ----
+    # Memory high-water marks (S46 step 4): sample torch and driver allocated
+    # bytes after prefill and at every decode step of the measurement run.
+    def _mem():
+        return (torch.mps.current_allocated_memory(),
+                torch.mps.driver_allocated_memory())
+
     model.reset()
     sync()
     t = time.perf_counter()
@@ -202,10 +208,13 @@ def main():
     sync()
     pre = (time.perf_counter() - t) / len(ids)
     nxt = int(logits.argmax())
+    peak_alloc, peak_drv = _mem()
     t = time.perf_counter()
     for _ in range(args.steps):
         logits = model.forward([nxt])
         nxt = int(logits.argmax())
+        a, d = _mem()
+        peak_alloc, peak_drv = max(peak_alloc, a), max(peak_drv, d)
     sync()
     wall = (time.perf_counter() - t) / args.steps
     alloc = torch.mps.current_allocated_memory()
@@ -214,6 +223,10 @@ def main():
               flush=True)
         print(f"[measure {args.mode}] wall time per token: {wall * 1e3:.1f} ms "
               f"({1 / wall:.2f} tok/s), torch_alloc={alloc / 2**30:.2f}G", flush=True)
+        print(f"[measure {args.mode}] memory peak over prefill+decode: "
+              f"torch={peak_alloc / 2**30:.2f}G driver={peak_drv / 2**30:.2f}G "
+              f"(recommended_max_memory="
+              f"{torch.mps.recommended_max_memory() / 2**30:.1f}G)", flush=True)
 
     # ---- run 2: profile, one synchronize around every kernel-family call ----
     model.reset()
